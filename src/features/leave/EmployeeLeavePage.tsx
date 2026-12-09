@@ -4,7 +4,30 @@ import type { Leave, NotifyFn, User } from "../../types";
 import { api, formatDate } from "../../services/api";
 import { Button } from "../../components/ui/Button";
 import { CustomDatePicker } from "../../components/ui/CustomDatePicker";
-import { calculateWorkingDaysClient } from "../leave/LeavePage";
+
+function calculateWorkingDaysClient(
+  start: string,
+  end: string,
+  holidays: ReadonlySet<string> = new Set()
+): number {
+  if (!start || !end || start > end) return 0;
+  let count = 0;
+  const cur = new Date(`${start}T12:00:00Z`);
+  const stop = new Date(`${end}T12:00:00Z`);
+  while (cur <= stop) {
+    const dayOfWeek = cur.getUTCDay();
+    const dayOfMonth = cur.getUTCDate();
+    const dateStr = cur.toISOString().slice(0, 10);
+    const isSunday = dayOfWeek === 0;
+    const isSecondSat = dayOfWeek === 6 && dayOfMonth >= 8 && dayOfMonth <= 14;
+    const isHoliday = holidays.has(dateStr);
+    if (!isSunday && !isSecondSat && !isHoliday) {
+      count++;
+    }
+    cur.setUTCDate(cur.getUTCDate() + 1);
+  }
+  return count;
+}
 
 type Holiday = { id: number; holidayDate: string; name: string; kind?: "government" | "ceo" | "legacy"; sourceUrl?: string | null; note?: string | null };
 type Observance = { date: string; name: string; icon: string; sourceUrl?: string | null };

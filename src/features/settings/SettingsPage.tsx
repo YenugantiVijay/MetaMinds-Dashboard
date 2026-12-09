@@ -280,9 +280,7 @@ export function SettingsPage({ notify }: SettingsPageProps) {
                   setSettings((current) => ({
                     ...current,
                     attendance_policy_confirmed: confirmed ? "true" : "false",
-                    ...(confirmed
-                      ? { scheduled_start: "", scheduled_end: "", expected_working_minutes: "" }
-                      : { expected_working_minutes: "" }),
+                    ...(!confirmed ? { expected_working_minutes: "" } : {}),
                   }));
                 }}
               />

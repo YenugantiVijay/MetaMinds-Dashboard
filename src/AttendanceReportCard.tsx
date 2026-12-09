@@ -296,7 +296,7 @@ export function AttendanceReportCard({
                     tabIndex={0}
                     role="button"
                     aria-pressed={isSelected}
-                    aria-label={`${bar.fullDate ?? bar.day}: ${tooltipInfo.title}`}
+                    aria-label={`${bar.fullDate ?? bar.day}: ${bar.attendancePercent != null ? `${bar.attendancePercent}% attendance` : (bar.status ?? "no_record").replace(/_/g, " ")}`}
                     onClick={() => setSelectedId(bar.id)}
                     onKeyDown={(e) => handleKeySelection(e, bar.id)}
                     style={{ cursor: "pointer", outline: "none" }}
@@ -390,7 +390,7 @@ export function AttendanceReportCard({
                     tabIndex={0}
                     role="tab"
                     aria-selected={isSelected}
-                    aria-label={`${bar.fullDate ?? bar.day}: ${bar.attendancePercent}% attendance`}
+                    aria-label={`${bar.fullDate ?? bar.day}: ${bar.attendancePercent != null ? `${bar.attendancePercent}% attendance` : (bar.status ?? "no_record").replace(/_/g, " ")}`}
                     style={{ cursor: "pointer", outline: "none" }}
                   >
                     <circle

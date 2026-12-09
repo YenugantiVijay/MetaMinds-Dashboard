@@ -1656,7 +1656,7 @@ textarea {
 }
 .toast {
   position: fixed;
-  z-index: 80;
+  z-index: 10100;
   right: 24px;
   bottom: 22px;
   display: flex;

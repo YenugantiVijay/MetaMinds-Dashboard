@@ -254,6 +254,7 @@ export function CustomDatePicker({
             <button
               type="button"
               className="cal-footer-btn cal-today-btn"
+              disabled={(minDate ? todayStr < minDate : false) || (maxDate ? todayStr > maxDate : false)}
               onClick={() => selectDate(todayStr)}
             >
               Today

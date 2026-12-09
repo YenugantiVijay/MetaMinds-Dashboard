@@ -1,1 +1,2 @@
-export * from "./LeavePage";
+export * from "./EmployeeLeavePage";
+export * from "./ManageLeavePage";
