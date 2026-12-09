@@ -267,7 +267,7 @@ before(async () => {
     .run("test@example.test", "Synthetic migration test", "encrypted-payload");
   adminDb.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'ceo', 1)")
     .run("ceo@example.test", hashPassword("Test-only CEO password 9876!"));
-  assert.deepEqual(adminDb.prepare("SELECT version FROM schema_migrations ORDER BY version").all().map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+  assert.deepEqual(adminDb.prepare("SELECT version FROM schema_migrations ORDER BY version").all().map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
   assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("preserved@example.test").status, "pending");
   assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("test@example.test").status, "sending");
 });
@@ -782,6 +782,29 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   const teamLeadDirectory = await request("/api/employees", { jar: teamLeadJar });
   assert.equal(teamLeadDirectory.status, 200);
   assert.equal(teamLeadDirectory.payload.length, 2);
+  assert.equal(teamLeadDirectory.payload.find((person) => person.role === "team_lead").name, "Synthetic Team Lead");
+  const taskPolicy = await request("/api/policy", { jar: teamLeadJar });
+  const taskCreate = await request("/api/tasks", {
+    jar: teamLeadJar, csrf: teamLeadLogin.payload.csrfToken, method: "POST",
+    body: { title: "Prepare release checklist", description: "Document the release steps and verify each checklist item before handoff.", assigneeId: employeeRow.id, dueDate: taskPolicy.payload.today, priority: "high" },
+  });
+  assert.equal(taskCreate.status, 201, JSON.stringify(taskCreate.payload));
+  const assignedTasks = await request("/api/tasks", { jar: teamLeadJar });
+  assert.ok(assignedTasks.payload.some((task) => task.id === taskCreate.payload.id && task.assigneeName === "Synthetic Employee"));
+  const employeeTaskSession = await request("/api/auth/me", { jar: employeeJar });
+  const employeeTaskLogin = await request("/api/auth/login", { jar: employeeJar, csrf: employeeTaskSession.payload.csrfToken, method: "POST", body: { identifier: approved.payload.employeeId, password: "Test-only replacement password 2468!" } });
+  assert.equal(employeeTaskLogin.status, 200);
+  employeeCsrf = employeeTaskLogin.payload.csrfToken;
+  const employeeTasks = await request("/api/tasks", { jar: employeeJar });
+  assert.equal(employeeTasks.status, 200, JSON.stringify(employeeTasks.payload));
+  assert.ok(employeeTasks.payload.some((task) => task.id === taskCreate.payload.id));
+  const employeeTaskStatus = await request(`/api/tasks/${taskCreate.payload.id}/status`, {
+    jar: employeeJar, csrf: employeeCsrf, method: "POST", body: { status: "in_progress" },
+  });
+  assert.equal(employeeTaskStatus.status, 200);
+  assert.equal((await request("/api/tasks", { jar: adminJar })).payload.find((task) => task.id === taskCreate.payload.id).status, "in_progress");
+  const deniedEmployeeAssignment = await request("/api/tasks", { jar: employeeJar, csrf: employeeCsrf, method: "POST", body: { title: "Unauthorized task", description: "This should be blocked.", assigneeId: employeeRow.id, dueDate: taskPolicy.payload.today, priority: "normal" } });
+  assert.equal(deniedEmployeeAssignment.status, 403);
   const demoAccountsResponse = await request("/api/auth/demo-accounts");
   assert.equal(demoAccountsResponse.status, 200);
   assert.equal(demoAccountsResponse.payload.enabled, false);
@@ -983,4 +1006,50 @@ test("self-service profile is owner-scoped and personal leave follows the one-da
   assert.equal(badQuota.status, 400);
   assert.equal(adminDb.prepare("SELECT pay_treatment FROM leave_requests WHERE id = ?").get(second.payload.id).pay_treatment,
     null, "CEO-approved personal leave must not assign a payroll classification.");
+});
+
+test("skills are self-managed and attendance corrections require scoped human review", async () => {
+  const employeeJarForFeatures = {};
+  const session = await request("/api/auth/me", { jar: employeeJarForFeatures });
+  const login = await request("/api/auth/login", {
+    jar: employeeJarForFeatures, csrf: session.payload.csrfToken, method: "POST",
+    body: { identifier: "applicant@example.test", password: "Test-only replacement password 2468!" },
+  });
+  assert.equal(login.status, 200);
+  const employeeCsrfForFeatures = login.payload.csrfToken;
+  const skills = await request("/api/me/skills", {
+    jar: employeeJarForFeatures, csrf: employeeCsrfForFeatures, method: "POST",
+    body: { skills: ["React", "TypeScript", "React"] },
+  });
+  assert.equal(skills.status, 200);
+  assert.deepEqual(skills.payload.skills, ["React", "TypeScript"]);
+  assert.deepEqual((await request("/api/me/skills", { jar: employeeJarForFeatures })).payload, ["React", "TypeScript"]);
+  const skillsMap = await request("/api/skills-map", { jar: employeeJarForFeatures });
+  assert.equal(skillsMap.status, 200);
+  assert.ok(skillsMap.payload.some((row) => row.name === "Synthetic Employee" && row.skill === "React"));
+
+  const employee = adminDb.prepare("SELECT id FROM employees WHERE user_id = (SELECT id FROM users WHERE email = ?)").get("applicant@example.test");
+  const checkIn = "2026-12-01T04:30:00.000Z";
+  const checkOut = "2026-12-01T14:30:00.000Z";
+  const inserted = adminDb.prepare(`INSERT INTO attendance_records(employee_id, attendance_date, check_in, check_out, worked_minutes, break_minutes, status)
+    VALUES (?, '2026-12-01', ?, ?, 600, 15, 'completed')`).run(employee.id, checkIn, checkOut);
+  const attendanceRecordId = Number(inserted.lastInsertRowid);
+  const correction = await request("/api/attendance/corrections", {
+    jar: employeeJarForFeatures, csrf: employeeCsrfForFeatures, method: "POST",
+    body: { attendanceRecordId, checkIn: "2026-12-01T04:35:00.000Z", reason: "The recorded check-in is five minutes earlier than my actual arrival." },
+  });
+  assert.equal(correction.status, 201, JSON.stringify(correction.payload));
+  const ownRequests = await request("/api/attendance/corrections", { jar: employeeJarForFeatures });
+  assert.ok(ownRequests.payload.some((row) => row.id === correction.payload.id && row.status === "pending"));
+  const managerRequests = await request("/api/attendance/corrections", { jar: adminJar });
+  assert.ok(managerRequests.payload.some((row) => row.id === correction.payload.id && row.employeeName === "Synthetic Employee"));
+  const review = await request(`/api/attendance/corrections/${correction.payload.id}/approve`, {
+    jar: adminJar, csrf: adminCsrf, method: "POST", body: {},
+  });
+  assert.equal(review.status, 200);
+  const saved = adminDb.prepare("SELECT check_in, worked_minutes, break_minutes FROM attendance_records WHERE id = ?").get(attendanceRecordId);
+  assert.equal(saved.check_in, "2026-12-01T04:35:00.000Z");
+  assert.equal(saved.worked_minutes, 580);
+  assert.equal(saved.break_minutes, 15);
+  assert.equal((await request(`/api/attendance/corrections/${correction.payload.id}/approve`, { jar: adminJar, csrf: adminCsrf, method: "POST", body: {} })).status, 404);
 });

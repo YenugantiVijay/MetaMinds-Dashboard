@@ -381,7 +381,7 @@ function canAccessEmployee(user, employeeId) {
 
 function listVisibleEmployees(user) {
   const select = `
-    SELECT e.id, e.employee_id AS employeeId, e.full_name AS name, e.employment_type AS employmentType,
+    SELECT e.id, e.employee_id AS employeeId, e.full_name AS name, u.role, e.employment_type AS employmentType,
            e.position, d.name AS department, t.name AS team, u.active, e.photo_url AS photoUrl
     FROM employees e
     JOIN users u ON u.id = e.user_id
@@ -1243,7 +1243,7 @@ function attendanceRecordsFor(user, month) {
   if (!/^\d{4}-\d{2}$/.test(month)) fail(400, "Month must use YYYY-MM format.");
   if (user.role === "ceo") {
     return db.prepare(`
-      SELECT a.attendance_date AS date, e.employee_id AS employeeId, e.full_name AS name, a.check_in AS checkIn,
+      SELECT a.id, a.attendance_date AS date, e.employee_id AS employeeId, e.full_name AS name, a.check_in AS checkIn,
              a.check_out AS checkOut, a.worked_minutes AS workedMinutes, x.status AS exceptionStatus
       FROM attendance_records a JOIN employees e ON e.id = a.employee_id
       LEFT JOIN attendance_exceptions x ON x.employee_id = e.id AND x.attendance_date = a.attendance_date
@@ -1255,7 +1255,7 @@ function attendanceRecordsFor(user, month) {
     if (visible.length === 0) return [];
     const placeholders = visible.map(() => "?").join(",");
     return db.prepare(`
-      SELECT a.attendance_date AS date, e.employee_id AS employeeId, e.full_name AS name, a.check_in AS checkIn,
+      SELECT a.id, a.attendance_date AS date, e.employee_id AS employeeId, e.full_name AS name, a.check_in AS checkIn,
              a.check_out AS checkOut, a.worked_minutes AS workedMinutes, x.status AS exceptionStatus
       FROM attendance_records a JOIN employees e ON e.id = a.employee_id
       LEFT JOIN attendance_exceptions x ON x.employee_id = e.id AND x.attendance_date = a.attendance_date
@@ -1264,7 +1264,7 @@ function attendanceRecordsFor(user, month) {
   }
   const employee = getEmployeeForUser(user);
   return db.prepare(`
-    SELECT a.attendance_date AS date, a.check_in AS checkIn, a.check_out AS checkOut, a.worked_minutes AS workedMinutes,
+    SELECT a.id, a.attendance_date AS date, a.check_in AS checkIn, a.check_out AS checkOut, a.worked_minutes AS workedMinutes,
            x.status AS exceptionStatus
     FROM attendance_records a LEFT JOIN attendance_exceptions x ON x.employee_id = a.employee_id AND x.attendance_date = a.attendance_date
     WHERE a.employee_id = ? AND substr(a.attendance_date, 1, 7) = ? ORDER BY a.attendance_date DESC
@@ -1536,6 +1536,114 @@ async function route(req, res, context, body, url) {
     const user = requireUser(context);
     if (!["ceo", "team_lead", "employee"].includes(user.role)) fail(403, "Not authorized.");
     return { status: 200, body: listVisibleEmployees(user) };
+  }
+  if (method === "GET" && path === "/api/skills-map") {
+    const user = requireUser(context);
+    const visible = listVisibleEmployees(user);
+    if (!visible.length) return { status: 200, body: [] };
+    const marks = visible.map(() => "?").join(",");
+    return { status: 200, body: db.prepare(`
+      SELECT e.id AS employeeId, e.full_name AS name, e.employee_id AS employeeCode,
+             e.position, d.name AS department, t.name AS team, s.skill
+      FROM employees e JOIN users u ON u.id = e.user_id AND u.active = 1
+      LEFT JOIN departments d ON d.id = e.department_id
+      LEFT JOIN teams t ON t.id = e.team_id
+      LEFT JOIN employee_skills s ON s.employee_id = e.id
+      WHERE e.id IN (${marks}) ORDER BY e.full_name COLLATE NOCASE, s.skill COLLATE NOCASE
+    `).all(...visible.map((employee) => employee.id)) };
+  }
+  if (path === "/api/me/skills") {
+    const user = requireUser(context);
+    const employee = getEmployeeForUser(user);
+    if (method === "GET") {
+      return { status: 200, body: db.prepare("SELECT skill FROM employee_skills WHERE employee_id = ? ORDER BY skill COLLATE NOCASE").all(employee.id).map((row) => row.skill) };
+    }
+    if (method === "POST") {
+      if (!Array.isArray(body.skills) || body.skills.length > 30) fail(400, "Enter up to 30 skills.");
+      const skills = [...new Set(body.skills.map((item) => requiredString(item, "Skill", 60, 2).replace(/\s+/g, " ").trim()))];
+      if (skills.some((skill) => /[<>\u0000-\u001f]/.test(skill))) fail(400, "Skills contain unsupported characters.");
+      withTransaction(() => {
+        db.prepare("DELETE FROM employee_skills WHERE employee_id = ?").run(employee.id);
+        const insert = db.prepare("INSERT INTO employee_skills(employee_id, skill) VALUES (?, ?)");
+        for (const skill of skills) insert.run(employee.id, skill);
+        audit(user.user_id, "employee.skills_updated", "employee", employee.id);
+      });
+      return { status: 200, body: { ok: true, skills } };
+    }
+  }
+  if (path === "/api/attendance/corrections") {
+    const user = requireUser(context);
+    if (method === "GET") {
+      const visible = listVisibleEmployees(user).map((employee) => employee.id);
+      if (user.role === "employee") {
+        const employee = getEmployeeForUser(user);
+        return { status: 200, body: db.prepare(`
+          SELECT c.id, c.attendance_record_id AS attendanceRecordId, r.attendance_date AS date,
+                 r.check_in AS currentCheckIn, r.check_out AS currentCheckOut,
+                 c.proposed_check_in AS proposedCheckIn, c.proposed_check_out AS proposedCheckOut,
+                 c.reason, c.status, c.reviewed_at AS reviewedAt
+          FROM attendance_corrections c JOIN attendance_records r ON r.id = c.attendance_record_id
+          WHERE r.employee_id = ? ORDER BY c.id DESC LIMIT 100
+        `).all(employee.id) };
+      }
+      if (!visible.length) return { status: 200, body: [] };
+      const marks = visible.map(() => "?").join(",");
+      return { status: 200, body: db.prepare(`
+        SELECT c.id, c.attendance_record_id AS attendanceRecordId, e.full_name AS employeeName,
+               e.employee_id AS employeeCode, r.attendance_date AS date, r.check_in AS currentCheckIn,
+               r.check_out AS currentCheckOut, c.proposed_check_in AS proposedCheckIn,
+               c.proposed_check_out AS proposedCheckOut, c.reason, c.status, c.reviewed_at AS reviewedAt
+        FROM attendance_corrections c JOIN attendance_records r ON r.id = c.attendance_record_id
+        JOIN employees e ON e.id = r.employee_id
+        WHERE r.employee_id IN (${marks}) ORDER BY CASE c.status WHEN 'pending' THEN 0 ELSE 1 END, c.id DESC LIMIT 200
+      `).all(...visible) };
+    }
+    if (method === "POST") {
+      const employee = getEmployeeForUser(user);
+      const attendanceId = Number(body.attendanceRecordId);
+      if (!Number.isSafeInteger(attendanceId) || attendanceId < 1) fail(400, "Choose a valid attendance record.");
+      const reason = requiredString(body.reason, "Reason", 500, 10).trim();
+      const current = db.prepare("SELECT id, attendance_date, check_in, check_out FROM attendance_records WHERE id = ? AND employee_id = ?").get(attendanceId, employee.id);
+      if (!current) fail(404, "Attendance record was not found in your account.");
+      const proposedIn = body.checkIn ? requiredString(body.checkIn, "Proposed check-in", 40, 1) : null;
+      const proposedOut = body.checkOut ? requiredString(body.checkOut, "Proposed check-out", 40, 1) : null;
+      const iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+      if (!proposedIn && !proposedOut) fail(400, "Provide at least one proposed time.");
+      for (const value of [proposedIn, proposedOut]) if (value && (!iso.test(value) || !Number.isFinite(Date.parse(value)))) fail(400, "Use a valid date and time with a timezone.");
+      const checkIn = proposedIn || current.check_in;
+      const checkOut = proposedOut || current.check_out;
+      if (Date.parse(checkIn) > Date.now() || (checkOut && Date.parse(checkOut) > Date.now())) fail(400, "Attendance corrections cannot be in the future.");
+      if (checkOut && Date.parse(checkOut) <= Date.parse(checkIn)) fail(400, "Check-out must be after check-in.");
+      const duplicate = db.prepare("SELECT id FROM attendance_corrections WHERE attendance_record_id = ? AND status = 'pending'").get(attendanceId);
+      if (duplicate) fail(409, "A correction request for this record is already awaiting review.");
+      const result = db.prepare(`INSERT INTO attendance_corrections(attendance_record_id, requested_by, reason, proposed_check_in, proposed_check_out) VALUES (?, ?, ?, ?, ?)`)
+        .run(attendanceId, user.user_id, reason, proposedIn, proposedOut);
+      audit(user.user_id, "attendance.correction_requested", "attendance_correction", result.lastInsertRowid);
+      return { status: 201, body: { ok: true, id: Number(result.lastInsertRowid) } };
+    }
+  }
+  const correctionAction = path.match(/^\/api\/attendance\/corrections\/(\d+)\/(approve|reject)$/);
+  if (method === "POST" && correctionAction) {
+    const user = requireUser(context);
+    requireRole(user, "ceo", "team_lead");
+    const correction = db.prepare(`SELECT c.*, r.employee_id, r.check_in, r.check_out, r.break_minutes, r.attendance_date FROM attendance_corrections c JOIN attendance_records r ON r.id = c.attendance_record_id WHERE c.id = ? AND c.status = 'pending'`).get(Number(correctionAction[1]));
+    if (!correction) fail(404, "Pending correction request not found.");
+    if (correction.requested_by === user.user_id) fail(403, "You cannot review your own correction request.");
+    if (!canAccessEmployee(user, correction.employee_id)) fail(403, "This employee is outside your assigned team.");
+    const decision = correctionAction[2] === "approve" ? "approved" : "rejected";
+    const nextIn = correction.proposed_check_in || correction.check_in;
+    const nextOut = correction.proposed_check_out || correction.check_out;
+    if (decision === "approved" && nextOut && Date.parse(nextOut) <= Date.parse(nextIn)) fail(409, "The proposed check-out must be after check-in.");
+    withTransaction(() => {
+      const updated = db.prepare("UPDATE attendance_corrections SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ? AND status = 'pending'").run(decision, user.user_id, timestamp(), correction.id);
+      if (updated.changes !== 1) fail(409, "This correction has already been reviewed.");
+      if (decision === "approved") {
+        const minutes = nextOut ? workedMinutes(nextIn, nextOut, correction.break_minutes ?? 0) : null;
+        db.prepare("UPDATE attendance_records SET check_in = ?, check_out = ?, worked_minutes = ? WHERE id = ?").run(nextIn, nextOut, minutes, correction.attendance_record_id);
+      }
+      audit(user.user_id, `attendance.correction_${decision}`, "attendance_correction", correction.id);
+    });
+    return { status: 200, body: { ok: true, status: decision } };
   }
   if (method === "GET" && path === "/api/attendance") {
     const user = requireUser(context);
@@ -2223,6 +2331,116 @@ async function route(req, res, context, body, url) {
       audit(user.user_id, "team.member_assigned", "employee", employeeId);
     });
     return { status: 200, body: { ok: true } };
+  }
+  if (path === "/api/tasks") {
+    const user = requireUser(context);
+    if (method === "GET") {
+      if (user.role === "ceo") {
+        return { status: 200, body: db.prepare(`
+          SELECT task.id, task.title, task.description, task.priority, task.status, task.due_date AS dueDate,
+                 task.created_at AS createdAt, task.updated_at AS updatedAt, task.completed_at AS completedAt,
+                 task.team_id AS teamId, team.name AS teamName, task.assigned_to AS assigneeId,
+                 assignee.full_name AS assigneeName, assignee.employee_id AS assigneeCode,
+                 task.created_by AS assignedById, creator.email AS assignedByEmail
+          FROM team_tasks task JOIN teams team ON team.id = task.team_id
+          JOIN employees assignee ON assignee.id = task.assigned_to
+          JOIN users assignee_user ON assignee_user.id = assignee.user_id AND assignee_user.active = 1
+          JOIN users creator ON creator.id = task.created_by
+          ORDER BY CASE task.status WHEN 'blocked' THEN 0 WHEN 'assigned' THEN 1 WHEN 'in_progress' THEN 2 ELSE 3 END,
+                   task.due_date, task.id DESC LIMIT 500
+        `).all() };
+      }
+      if (user.role === "team_lead") {
+        const team = db.prepare("SELECT team_id AS teamId FROM team_members WHERE employee_id = ?").get(user.employee_row_id);
+        if (!team) return { status: 200, body: [] };
+        return { status: 200, body: db.prepare(`
+          SELECT task.id, task.title, task.description, task.priority, task.status, task.due_date AS dueDate,
+                 task.created_at AS createdAt, task.updated_at AS updatedAt, task.completed_at AS completedAt,
+                 task.team_id AS teamId, team.name AS teamName, task.assigned_to AS assigneeId,
+                 assignee.full_name AS assigneeName, assignee.employee_id AS assigneeCode,
+                 task.created_by AS assignedById, creator.email AS assignedByEmail
+          FROM team_tasks task JOIN teams team ON team.id = task.team_id
+          JOIN employees assignee ON assignee.id = task.assigned_to
+          JOIN users assignee_user ON assignee_user.id = assignee.user_id AND assignee_user.active = 1
+          JOIN users creator ON creator.id = task.created_by
+          WHERE task.team_id = ?
+          ORDER BY CASE task.status WHEN 'blocked' THEN 0 WHEN 'assigned' THEN 1 WHEN 'in_progress' THEN 2 ELSE 3 END,
+                   task.due_date, task.id DESC LIMIT 500
+        `).all(team.teamId) };
+      }
+      const employee = getEmployeeForUser(user);
+      return { status: 200, body: db.prepare(`
+        SELECT task.id, task.title, task.description, task.priority, task.status, task.due_date AS dueDate,
+               task.created_at AS createdAt, task.updated_at AS updatedAt, task.completed_at AS completedAt,
+               task.team_id AS teamId, team.name AS teamName, task.assigned_to AS assigneeId,
+               assignee.full_name AS assigneeName, assignee.employee_id AS assigneeCode,
+               task.created_by AS assignedById, creator.email AS assignedByEmail
+        FROM team_tasks task JOIN teams team ON team.id = task.team_id
+        JOIN employees assignee ON assignee.id = task.assigned_to
+        JOIN users assignee_user ON assignee_user.id = assignee.user_id AND assignee_user.active = 1
+        JOIN users creator ON creator.id = task.created_by
+        WHERE task.assigned_to = ?
+        ORDER BY CASE task.status WHEN 'blocked' THEN 0 WHEN 'assigned' THEN 1 WHEN 'in_progress' THEN 2 ELSE 3 END,
+                 task.due_date, task.id DESC LIMIT 200
+      `).all(employee.id) };
+    }
+    if (method === "POST") {
+      requireRole(user, "team_lead");
+      const title = requiredString(body.title, "Task title", 140, 3);
+      const description = requiredString(body.description, "Task description", 2000, 1);
+      const dueDate = validDate(body.dueDate, "Due date");
+      const today = currentDateInZone();
+      if (dueDate < today) fail(400, "Task due date must be today or later.");
+      const priority = body.priority;
+      if (!["low", "normal", "high", "urgent"].includes(priority)) fail(400, "Choose a valid task priority.");
+      const assigneeId = Number(body.assigneeId);
+      if (!Number.isSafeInteger(assigneeId) || assigneeId < 1) fail(400, "Choose a team member.");
+      const team = db.prepare(`SELECT team_id AS teamId FROM team_members WHERE employee_id = ?`).get(user.employee_row_id);
+      if (!team) fail(403, "A CEO must assign you to a team before you can assign work.");
+      const member = db.prepare(`
+        SELECT e.id, e.full_name AS name, u.id AS userId
+        FROM team_members tm JOIN employees e ON e.id = tm.employee_id
+        JOIN users u ON u.id = e.user_id AND u.active = 1 AND u.role = 'employee'
+        WHERE tm.team_id = ? AND tm.employee_id = ?
+      `).get(team.teamId, assigneeId);
+      if (!member) fail(403, "Choose an active employee on your assigned team.");
+      const taskId = withTransaction(() => {
+        const result = db.prepare(`INSERT INTO team_tasks(team_id, title, description, priority, due_date, assigned_to, created_by)
+          VALUES (?, ?, ?, ?, ?, ?, ?)`)
+          .run(team.teamId, title, description, priority, dueDate, member.id, user.user_id);
+        notifyUser(member.userId, "task", "New team task assigned", `${title} is due ${dueDate}. Open Team Work to view the details.`);
+        audit(user.user_id, "team_task.created", "team_task", result.lastInsertRowid);
+        return Number(result.lastInsertRowid);
+      });
+      return { status: 201, body: { ok: true, id: taskId } };
+    }
+  }
+  const taskStatusAction = path.match(/^\/api\/tasks\/(\d+)\/status$/);
+  if (method === "POST" && taskStatusAction) {
+    const user = requireUser(context);
+    requireRole(user, "ceo", "team_lead", "employee");
+    const status = body.status;
+    if (!["assigned", "in_progress", "blocked", "completed"].includes(status)) fail(400, "Choose a valid task status.");
+    const task = db.prepare("SELECT id, team_id AS teamId, assigned_to AS assigneeId, title FROM team_tasks WHERE id = ?").get(Number(taskStatusAction[1]));
+    if (!task) fail(404, "Task not found.");
+    if (user.role === "employee") {
+      const employee = getEmployeeForUser(user);
+      if (employee.id !== task.assigneeId) fail(403, "You can update only tasks assigned to you.");
+    } else if (user.role === "team_lead") {
+      const team = db.prepare("SELECT team_id AS teamId FROM team_members WHERE employee_id = ?").get(user.employee_row_id);
+      if (!team || team.teamId !== task.teamId) fail(403, "This task is outside your assigned team.");
+    }
+    const completedAt = status === "completed" ? timestamp() : null;
+    withTransaction(() => {
+      db.prepare("UPDATE team_tasks SET status = ?, updated_at = ?, completed_at = ? WHERE id = ?")
+        .run(status, timestamp(), completedAt, task.id);
+      audit(user.user_id, "team_task.status_updated", "team_task", task.id);
+      const creator = db.prepare("SELECT created_by FROM team_tasks WHERE id = ?").get(task.id);
+      if (creator && creator.created_by !== user.user_id) {
+        notifyUser(creator.created_by, "task", "Team task updated", `${task.title} was marked ${status.replace("_", " ")}.`);
+      }
+    });
+    return { status: 200, body: { ok: true, status } };
   }
   if (method === "GET" && path === "/api/settings") {
     const user = requireUser(context);

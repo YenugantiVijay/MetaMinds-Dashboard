@@ -52,6 +52,8 @@ export function Topbar({
 
   const destinations: Array<{ label: string; section: Section; roles: User["role"][] }> = [
     { label: "Overview", section: "overview", roles: ["ceo", "team_lead", "employee"] },
+    { label: "People Intelligence", section: "intelligence", roles: ["ceo", "team_lead", "employee"] },
+    { label: "Team Work", section: "team_work", roles: ["ceo", "team_lead", "employee"] },
     {
       label: user.role === "ceo" ? "People directory" : "My team",
       section: "employees",

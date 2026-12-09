@@ -20,6 +20,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
       id: number;
       name: string;
       employeeId: string;
+      role: string;
       employmentType: string;
       position: string;
       department: string | null;
@@ -96,7 +97,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
     <div className="page-content">
       <PageHeader
         title={user.role === "ceo" ? "People directory" : "My team"}
-        subtitle="Approved employee records only. Employment category and access role are managed separately."
+        subtitle={user.role === "ceo" ? "The CEO creates teams and appoints Team Leads here. Team Leads then assign work to their active team members." : "Your assigned team and its active members. Ask the CEO to change team membership or Team Lead assignments."}
         action={
           <span className="count-chip">
             {rows.length} {rows.length === 1 ? "person" : "people"}
@@ -119,7 +120,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
             <div className="panel-heading">
               <div>
                 <h2>Create a team</h2>
-                <p>Optional workspace grouping</p>
+                <p>Create the groups Team Leads will own</p>
               </div>
               <Users size={18} />
             </div>
@@ -138,7 +139,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
             <div className="panel-heading">
               <div>
                 <h2>Assign access</h2>
-                <p>CEO-controlled team and role assignment</p>
+                <p>Assign a Team Lead or move a team member</p>
               </div>
               <ShieldCheck size={18} />
             </div>
@@ -188,6 +189,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                   <th>Position</th>
                   <th>Department</th>
                   <th>Team</th>
+                  <th>Portal role</th>
                   <th>Account</th>
                 </tr>
               </thead>
@@ -210,6 +212,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                     <td>{person.position}</td>
                     <td>{person.department || "—"}</td>
                     <td>{person.team || "—"}</td>
+                    <td>{person.role === "team_lead" ? "Team Lead" : person.role === "ceo" ? "CEO" : "Employee"}</td>
                     <td>
                       <StatusPill status={person.active ? "active" : "activation pending"} />
                     </td>

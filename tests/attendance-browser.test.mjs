@@ -756,4 +756,21 @@ test("Scenario 14 — 4-step registration collects 7 required encrypted document
   // Approve and verify employee ID generated
   await page.getByRole("button", { name: /Approve & Provision Employee ID/i }).click();
   await page.getByText("Assigned Employee ID").waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+});
+
+test("Scenario 15 — People Intelligence assistant and skills workspace render for the CEO", async () => {
+  await page.locator(".side-nav button:has-text('People Intelligence')").click();
+  await page.getByRole("heading", { name: "People Intelligence", exact: true }).waitFor({ state: "visible" });
+  await page.getByRole("heading", { name: "Operations pulse" }).waitFor({ state: "visible" });
+  await page.getByLabel("Ask MetaMinds").fill("How many attendance exceptions need review?");
+  await page.getByRole("button", { name: "Ask" }).click();
+  const response = page.locator(".people-intel-answer");
+  await response.waitFor({ state: "visible" });
+  assert.match(await response.innerText(), /attendance exception/i);
+  await page.getByRole("heading", { name: "Team skills map" }).waitFor({ state: "visible" });
+  await page.getByRole("heading", { name: "Attendance correction review" }).waitFor({ state: "visible" });
+  await page.locator(".side-nav button:has-text('Team Work')").click();
+  await page.getByRole("heading", { name: "Company Work", exact: true }).waitFor({ state: "visible" });
+  await page.getByRole("heading", { name: "All team tasks", exact: true }).waitFor({ state: "visible" });
 });

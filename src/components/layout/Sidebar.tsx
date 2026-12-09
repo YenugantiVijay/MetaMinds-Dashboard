@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import {
   CalendarDays,
+  BrainCircuit,
+  ClipboardList,
   CircleHelp,
   Clock3,
   FileCheck2,
@@ -39,6 +41,8 @@ export function Sidebar({
 }: SidebarProps) {
   const items: Array<{ id: Section; label: string; icon: ReactNode; roles: User["role"][] }> = [
     { id: "overview", label: "Overview", icon: <LayoutDashboard size={21} />, roles: ["ceo", "team_lead", "employee"] },
+    { id: "intelligence", label: "People Intelligence", icon: <BrainCircuit size={21} />, roles: ["ceo", "team_lead", "employee"] },
+    { id: "team_work", label: "Team Work", icon: <ClipboardList size={21} />, roles: ["ceo", "team_lead", "employee"] },
     { id: "applications", label: "Applications", icon: <FileCheck2 size={21} />, roles: ["ceo"] },
     {
       id: "employees",

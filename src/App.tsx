@@ -24,6 +24,8 @@ import {
 } from "./features/auth";
 
 import { Overview } from "./features/dashboard";
+import { PeopleIntelligencePage } from "./features/dashboard/PeopleIntelligencePage";
+import { TeamTasksPage } from "./features/dashboard/TeamTasksPage";
 import { ApplicationsPage } from "./features/applications";
 import { DirectoryPage } from "./features/employees";
 import { EmployeeProfilePage } from "./features/employees/EmployeeProfilePage";
@@ -213,6 +215,8 @@ export function App() {
           onLogout={() => void logout()}
         />
         {section === "overview" && <Overview user={user} notify={notify} onNavigate={setSection} />}
+        {section === "intelligence" && <PeopleIntelligencePage user={user} notify={notify} />}
+        {section === "team_work" && <TeamTasksPage user={user} notify={notify} />}
         {section === "applications" && user.role === "ceo" && (
           <ApplicationsPage notify={notify} />
         )}

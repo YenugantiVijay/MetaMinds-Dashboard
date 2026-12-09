@@ -195,10 +195,12 @@ export type PolicyResponse = {
   absenceWarningHours: number;
 };
 
-export type Section = "profile" | "overview" | "applications" | "employees" | "attendance" | "leave" | "payroll" | "settings" | "audit";
+export type Section = "profile" | "overview" | "intelligence" | "team_work" | "applications" | "employees" | "attendance" | "leave" | "payroll" | "settings" | "audit";
 
 export const sectionTitles: Record<Section, string> = {
   overview: "Overview",
+  intelligence: "People Intelligence",
+  team_work: "Team Work",
   profile: "My Profile",
   applications: "Applications",
   employees: "People directory",
