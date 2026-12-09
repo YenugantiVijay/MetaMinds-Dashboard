@@ -54,7 +54,7 @@ export function AttendanceTable({ rows, own = false, timezone }: AttendanceTable
                       style={{ width: `${row.progress?.percentage ?? 0}%` }}
                     />
                   </span>
-                  <small>{row.progress?.percentage !== null ? `${row.progress?.percentage}%` : "—"}</small>
+                  <small>{row.progress?.percentage != null ? `${row.progress.percentage}%` : "—"}</small>
                 </span>
               </td>
               <td>

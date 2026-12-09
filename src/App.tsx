@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Check, X } from "lucide-react";
 
 import type { User, Section } from "./types";
@@ -67,9 +67,17 @@ export function App() {
     [],
   );
 
+  const toastTimerRef = useRef<number | null>(null);
+
   const notify = useCallback((message: string, kind: "success" | "error" = "success") => {
     setToast({ text: message, kind });
-    window.setTimeout(() => setToast(null), 4200);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 4200);
   }, []);
 
   const updatePhotoUrl = useCallback((photoUrl: string | null) => {

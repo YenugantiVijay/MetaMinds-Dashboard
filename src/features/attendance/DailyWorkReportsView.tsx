@@ -240,7 +240,7 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
                 </div>
                 <div>
                   <small>CHECKOUT TYPE</small>
-                  <strong>Workday Complete</strong>
+                  <strong>{selectedReport.checkoutReason ? selectedReport.checkoutReason.replace(/_/g, " ") : "Workday Complete"}</strong>
                 </div>
                 <div>
                   <small>SUBMITTED AT</small>

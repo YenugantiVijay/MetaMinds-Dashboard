@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { chromium } from "@playwright/test";
 import { hashPassword } from "../src/domain.mjs";
 
-const SCREENSHOTS_DIR = "C:\\Users\\VIJAY\\.gemini\\antigravity\\brain\\20935527-4e98-42d8-b7c8-aeb4721c7cae\\screenshots";
+const SCREENSHOTS_DIR = join(process.cwd(), "test-results", "screenshots");
 
 let child;
 let baseUrl;

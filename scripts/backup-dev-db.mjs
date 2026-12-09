@@ -39,13 +39,16 @@ if (integrityResult.integrity_check !== "ok") {
 
 // 5. Verify file sizes
 const dbStats = statSync(backupDbPath);
-const keyStats = statSync(keyDest);
 console.log(`Backup portal.sqlite size: ${dbStats.size} bytes`);
-console.log(`Backup .application-key size: ${keyStats.size} bytes`);
+if (existsSync(keyDest)) {
+  const keyStats = statSync(keyDest);
+  console.log(`Backup .application-key size: ${keyStats.size} bytes`);
+}
 
 // Verify users in backup
 const users = backupDb.prepare("SELECT id, email, role FROM users").all();
 console.log("Backup contains users:", users);
 
 backupDb.close();
+db.close();
 console.log("Backup completed and verified successfully!");

@@ -11,6 +11,7 @@ export type User = {
   employmentType: EmploymentType | null;
   position: string | null;
   department: string | null;
+  teamId?: number | null;
   photoUrl?: string | null;
 };
 

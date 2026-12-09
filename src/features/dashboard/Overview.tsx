@@ -19,7 +19,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { Dashboard, NotifyFn, Section, User } from "../../types";
+import type { Attendance, Dashboard, NotifyFn, Section, User } from "../../types";
 import { api, durationLabel, formatDate, formatTime } from "../../services/api";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -40,6 +40,233 @@ export interface OverviewProps {
   user: User;
   notify: NotifyFn;
   onNavigate: (section: Section) => void;
+}
+
+interface OverviewChartsProps {
+  data: Dashboard | null;
+  chartPeriod: "daily" | "weekly" | "monthly";
+  onPeriodChange: (period: "daily" | "weekly" | "monthly") => void;
+  isWorking: boolean;
+  isOnBreak: boolean;
+  isCompleted: boolean;
+  liveElapsedMinutes: number;
+  employeeAttendance: Attendance | null;
+  isWorkingDay: boolean;
+  dayPolicy: Dashboard["attendanceDayPolicy"];
+}
+
+function OverviewCharts({
+  data,
+  chartPeriod,
+  onPeriodChange,
+  isWorking,
+  isOnBreak,
+  isCompleted,
+  liveElapsedMinutes,
+  employeeAttendance,
+  isWorkingDay,
+  dayPolicy,
+}: OverviewChartsProps) {
+  const trend = data?.attendanceTrend ?? [];
+  const report = data?.attendanceReport ?? [];
+  const targetConfigured = data?.settings?.attendance_policy_confirmed === "true";
+  const expectedTargetMinutes = targetConfigured && Number(data?.settings?.expected_working_minutes) > 0
+    ? Number(data.settings.expected_working_minutes)
+    : 480;
+
+  const activeToday = data?.today || new Date().toISOString().slice(0, 10);
+  const trendMap = new Map(trend.map((item) => [item.date, item]));
+  const reportMap = new Map(report.map((item) => [item.date, item]));
+
+  // Daily View: Last 6 calendar days strictly up to activeToday using deterministic UTC arithmetic
+  const dailyRows: WorkHoursItem[] = Array.from({ length: 6 }, (_, index) => {
+    const offset = 5 - index;
+    const d = new Date(`${activeToday}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - offset);
+    const dayKey = d.toISOString().slice(0, 10);
+    const isToday = dayKey === activeToday;
+
+    const trendItem = trendMap.get(dayKey);
+    const reportItem = reportMap.get(dayKey);
+
+    let mins = trendItem?.averageMinutes ?? null;
+    if (isToday) {
+      mins = (isWorking || isOnBreak || isCompleted || (liveElapsedMinutes > 0))
+        ? (employeeAttendance?.workedMinutes ?? liveElapsedMinutes)
+        : (trendItem?.averageMinutes ?? null);
+    }
+
+    const hasRecord = mins !== null && mins > 0;
+    const hours = mins !== null ? Math.round((mins / 60) * 100) / 100 : 0;
+
+    let status: WorkHoursItem["status"] = "no_record";
+    if (isToday) {
+      if (isWorking) status = "active";
+      else if (isOnBreak) status = "on_break";
+      else if (isCompleted) status = "completed";
+      else if (!isWorkingDay) {
+        status = dayPolicy?.reason === "sunday" || dayPolicy?.reason === "second_saturday" ? "weekly_off" : "company_holiday";
+      }
+    } else if (reportItem?.status) {
+      if (reportItem.status === "completed") status = "completed";
+      else if (reportItem.status === "weekly_off") status = "weekly_off";
+      else if (reportItem.status === "company_holiday") status = "company_holiday";
+    }
+
+    return {
+      id: dayKey,
+      label: new Intl.DateTimeFormat("en", { weekday: "short", timeZone: "UTC" }).format(d),
+      fullLabel: new Intl.DateTimeFormat("en", {
+        weekday: "long",
+        month: "short",
+        day: "numeric",
+        timeZone: "UTC",
+      }).format(d),
+      initial: new Intl.DateTimeFormat("en", { weekday: "narrow", timeZone: "UTC" }).format(d),
+      hours,
+      workedMinutes: mins,
+      breakMinutes: trendItem?.breakMinutes ?? (isToday ? employeeAttendance?.breakMinutes : 0),
+      status,
+      isToday,
+      hasRecord,
+      holidayName: reportItem?.holidayName ?? (isToday ? dayPolicy?.holidayName : null),
+    };
+  });
+
+  // Weekly View: 6 weekly windows up to activeToday
+  const weeklyRows: WorkHoursItem[] = Array.from({ length: 6 }, (_, index) => {
+    const endOffset = (5 - index) * 7;
+    const end = new Date(`${activeToday}T00:00:00Z`);
+    end.setUTCDate(end.getUTCDate() - endOffset);
+
+    const start = new Date(end);
+    start.setUTCDate(start.getUTCDate() - 6);
+
+    const startKey = start.toISOString().slice(0, 10);
+    const endKey = end.toISOString().slice(0, 10);
+
+    const recordedDays = trend.filter((t) => t.date >= startKey && t.date <= endKey && t.averageMinutes !== null && t.averageMinutes > 0);
+
+    const isCurrentWeek = index === 5;
+    let totalMins = recordedDays.reduce((sum, d) => sum + (d.averageMinutes ?? 0), 0);
+    let countDays = recordedDays.length;
+
+    if (isCurrentWeek && (isWorking || isOnBreak) && !recordedDays.some((d) => d.date === activeToday)) {
+      totalMins += liveElapsedMinutes;
+      countDays += 1;
+    }
+
+    const avgMins = countDays > 0 ? Math.round(totalMins / countDays) : 0;
+    const hours = Math.round((avgMins / 60) * 100) / 100;
+
+    return {
+      id: `week-${index}`,
+      label: new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" }).format(start),
+      fullLabel: `${new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" }).format(start)} – ${new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" }).format(end)}`,
+      initial: `${index + 1}`,
+      hours,
+      workedMinutes: avgMins,
+      hasRecord: countDays > 0,
+      workdayCount: countDays,
+      isProvisional: isCurrentWeek && (isWorking || isOnBreak),
+      isToday: isCurrentWeek,
+    };
+  });
+
+  // Monthly View: Up to current month of current year (no future dates)
+  const currentYear = parseInt(activeToday.slice(0, 4), 10);
+  const currentMonthIdx = parseInt(activeToday.slice(5, 7), 10) - 1;
+  const monthInitials = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
+
+  const monthlyRows: WorkHoursItem[] = Array.from({ length: 12 }, (_, index) => {
+    const monthDate = new Date(Date.UTC(currentYear, index, 1));
+    const nextMonth = new Date(Date.UTC(currentYear, index + 1, 1));
+    const startKey = monthDate.toISOString().slice(0, 10);
+    const endKey = nextMonth.toISOString().slice(0, 10);
+
+    const isFutureMonth = index > currentMonthIdx;
+    const isCurrentMonth = index === currentMonthIdx;
+
+    const recordedDays = !isFutureMonth
+      ? trend.filter((t) => t.date >= startKey && t.date < endKey && t.averageMinutes !== null && t.averageMinutes > 0)
+      : [];
+
+    let totalMins = recordedDays.reduce((sum, d) => sum + (d.averageMinutes ?? 0), 0);
+    let countDays = recordedDays.length;
+
+    if (isCurrentMonth && (isWorking || isOnBreak) && !recordedDays.some((d) => d.date === activeToday)) {
+      totalMins += liveElapsedMinutes;
+      countDays += 1;
+    }
+
+    const avgMins = countDays > 0 ? Math.round(totalMins / countDays) : 0;
+    const hours = Math.round((avgMins / 60) * 100) / 100;
+
+    return {
+      id: `month-${index}`,
+      label: new Intl.DateTimeFormat("en", { month: "short", timeZone: "UTC" }).format(monthDate),
+      fullLabel: new Intl.DateTimeFormat("en", { month: "long", timeZone: "UTC" }).format(monthDate),
+      initial: monthInitials[index],
+      hours,
+      workedMinutes: avgMins,
+      hasRecord: countDays > 0,
+      workdayCount: countDays,
+      isToday: isCurrentMonth,
+    };
+  });
+
+  const workChartRows = chartPeriod === "daily" ? dailyRows : chartPeriod === "weekly" ? weeklyRows : monthlyRows;
+
+  // Attendance Card Data matching real statuses and targets
+  const attendanceCardData: AttendanceDayItem[] = dailyRows.map((day) => {
+    const reportItem = reportMap.get(day.id);
+    let pct: number | null = null;
+
+    if (day.isToday) {
+      if (isWorking || isOnBreak || isCompleted || (liveElapsedMinutes > 0)) {
+        const currentMins = day.workedMinutes ?? liveElapsedMinutes;
+        pct = targetConfigured
+          ? Math.min(100, Math.round((currentMins / expectedTargetMinutes) * 100))
+          : null;
+      } else if (reportItem) {
+        pct = reportItem.attendancePercent;
+      }
+    } else if (reportItem) {
+      pct = reportItem.attendancePercent;
+    }
+
+    const cardStatus: AttendanceReportStatus =
+      !day.isToday && (reportItem?.status === "approved_leave" || reportItem?.status === "exception")
+        ? reportItem.status
+        : (day.status as AttendanceReportStatus);
+
+    return {
+      id: day.id,
+      day: day.initial,
+      fullDate: day.fullLabel,
+      attendancePercent: pct,
+      status: cardStatus,
+      workedMinutes: day.workedMinutes,
+      holidayName: day.holidayName,
+      isToday: day.isToday,
+    };
+  });
+
+  return (
+    <div className="overview-grid overview-charts-grid">
+      <WorkHoursLollipopChart
+        period={chartPeriod}
+        onPeriodChange={onPeriodChange}
+        liveData={isWorking || isOnBreak || liveElapsedMinutes > 0}
+        data={workChartRows}
+      />
+
+      <AttendanceReportCard
+        data={attendanceCardData}
+        targetConfigured={targetConfigured}
+      />
+    </div>
+  );
 }
 
 export function Overview({ user, notify, onNavigate }: OverviewProps) {
@@ -108,7 +335,13 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
     updateElapsed();
     const interval = setInterval(updateElapsed, 5000);
     return () => clearInterval(interval);
-  }, [employeeAttendance?.checkIn, employeeAttendance?.checkOut, employeeAttendance?.workedMinutes, employeeAttendance?.status]);
+  }, [
+    employeeAttendance?.checkIn,
+    employeeAttendance?.checkOut,
+    employeeAttendance?.workedMinutes,
+    employeeAttendance?.breakMinutes,
+    employeeAttendance?.status,
+  ]);
 
   async function handleCheckIn() {
     setBusy(true);
@@ -181,212 +414,6 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
   }
 
   if (loading && !data) return <LoadingState />;
-
-  function OverviewCharts({
-    data,
-    chartPeriod,
-    onPeriodChange,
-  }: {
-    data: Dashboard | null;
-    chartPeriod: "daily" | "weekly" | "monthly";
-    onPeriodChange: (period: "daily" | "weekly" | "monthly") => void;
-  }) {
-    const trend = data?.attendanceTrend ?? [];
-    const report = data?.attendanceReport ?? [];
-    const targetConfigured = data?.settings?.attendance_policy_confirmed === "true";
-    const expectedTargetMinutes = targetConfigured && Number(data?.settings?.expected_working_minutes) > 0
-      ? Number(data.settings.expected_working_minutes)
-      : 480;
-
-    const activeToday = data?.today || new Date().toISOString().slice(0, 10);
-    const trendMap = new Map(trend.map((item) => [item.date, item]));
-    const reportMap = new Map(report.map((item) => [item.date, item]));
-
-    // Daily View: Last 6 calendar days strictly up to activeToday using deterministic UTC arithmetic
-    const dailyRows: WorkHoursItem[] = Array.from({ length: 6 }, (_, index) => {
-      const offset = 5 - index;
-      const d = new Date(`${activeToday}T00:00:00Z`);
-      d.setUTCDate(d.getUTCDate() - offset);
-      const dayKey = d.toISOString().slice(0, 10);
-      const isToday = dayKey === activeToday;
-
-      const trendItem = trendMap.get(dayKey);
-      const reportItem = reportMap.get(dayKey);
-
-      let mins = trendItem?.averageMinutes ?? null;
-      if (isToday) {
-        mins = (isWorking || isOnBreak || isCompleted || (liveElapsedMinutes > 0))
-          ? (employeeAttendance?.workedMinutes ?? liveElapsedMinutes)
-          : (trendItem?.averageMinutes ?? null);
-      }
-
-      const hasRecord = mins !== null && mins > 0;
-      const hours = mins !== null ? Math.round((mins / 60) * 100) / 100 : 0;
-
-      let status: WorkHoursItem["status"] = "no_record";
-      if (isToday) {
-        if (isWorking) status = "active";
-        else if (isOnBreak) status = "on_break";
-        else if (isCompleted) status = "completed";
-        else if (!isWorkingDay) {
-          status = dayPolicy?.reason === "sunday" || dayPolicy?.reason === "second_saturday" ? "weekly_off" : "company_holiday";
-        }
-      } else if (reportItem?.status) {
-        if (reportItem.status === "completed") status = "completed";
-        else if (reportItem.status === "weekly_off") status = "weekly_off";
-        else if (reportItem.status === "company_holiday") status = "company_holiday";
-      }
-
-      return {
-        id: dayKey,
-        label: new Intl.DateTimeFormat("en", { weekday: "short", timeZone: "UTC" }).format(d),
-        fullLabel: new Intl.DateTimeFormat("en", {
-          weekday: "long",
-          month: "short",
-          day: "numeric",
-          timeZone: "UTC",
-        }).format(d),
-        initial: new Intl.DateTimeFormat("en", { weekday: "narrow", timeZone: "UTC" }).format(d),
-        hours,
-        workedMinutes: mins,
-        breakMinutes: trendItem?.breakMinutes ?? (isToday ? employeeAttendance?.breakMinutes : 0),
-        status,
-        isToday,
-        hasRecord,
-        holidayName: reportItem?.holidayName ?? (isToday ? dayPolicy?.holidayName : null),
-      };
-    });
-
-    // Weekly View: 6 weekly windows up to activeToday
-    const weeklyRows: WorkHoursItem[] = Array.from({ length: 6 }, (_, index) => {
-      const endOffset = (5 - index) * 7;
-      const end = new Date(`${activeToday}T00:00:00Z`);
-      end.setUTCDate(end.getUTCDate() - endOffset);
-
-      const start = new Date(end);
-      start.setUTCDate(start.getUTCDate() - 6);
-
-      const startKey = start.toISOString().slice(0, 10);
-      const endKey = end.toISOString().slice(0, 10);
-
-      const recordedDays = trend.filter((t) => t.date >= startKey && t.date <= endKey && t.averageMinutes !== null && t.averageMinutes > 0);
-      
-      const isCurrentWeek = index === 5;
-      let totalMins = recordedDays.reduce((sum, d) => sum + (d.averageMinutes ?? 0), 0);
-      let countDays = recordedDays.length;
-
-      if (isCurrentWeek && (isWorking || isOnBreak) && !recordedDays.some((d) => d.date === activeToday)) {
-        totalMins += liveElapsedMinutes;
-        countDays += 1;
-      }
-
-      const avgMins = countDays > 0 ? Math.round(totalMins / countDays) : 0;
-      const hours = Math.round((avgMins / 60) * 100) / 100;
-
-      return {
-        id: `week-${index}`,
-        label: new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" }).format(start),
-        fullLabel: `${new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" }).format(start)} – ${new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" }).format(end)}`,
-        initial: `${index + 1}`,
-        hours,
-        workedMinutes: avgMins,
-        hasRecord: countDays > 0,
-        workdayCount: countDays,
-        isProvisional: isCurrentWeek && (isWorking || isOnBreak),
-        isToday: isCurrentWeek,
-      };
-    });
-
-    // Monthly View: Up to current month of current year (no future dates)
-    const currentYear = parseInt(activeToday.slice(0, 4), 10);
-    const currentMonthIdx = parseInt(activeToday.slice(5, 7), 10) - 1;
-    const monthInitials = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
-
-    const monthlyRows: WorkHoursItem[] = Array.from({ length: 12 }, (_, index) => {
-      const monthDate = new Date(Date.UTC(currentYear, index, 1));
-      const nextMonth = new Date(Date.UTC(currentYear, index + 1, 1));
-      const startKey = monthDate.toISOString().slice(0, 10);
-      const endKey = nextMonth.toISOString().slice(0, 10);
-
-      const isFutureMonth = index > currentMonthIdx;
-      const isCurrentMonth = index === currentMonthIdx;
-
-      const recordedDays = !isFutureMonth
-        ? trend.filter((t) => t.date >= startKey && t.date < endKey && t.averageMinutes !== null && t.averageMinutes > 0)
-        : [];
-
-      let totalMins = recordedDays.reduce((sum, d) => sum + (d.averageMinutes ?? 0), 0);
-      let countDays = recordedDays.length;
-
-      if (isCurrentMonth && (isWorking || isOnBreak) && !recordedDays.some((d) => d.date === activeToday)) {
-        totalMins += liveElapsedMinutes;
-        countDays += 1;
-      }
-
-      const avgMins = countDays > 0 ? Math.round(totalMins / countDays) : 0;
-      const hours = Math.round((avgMins / 60) * 100) / 100;
-
-      return {
-        id: `month-${index}`,
-        label: new Intl.DateTimeFormat("en", { month: "short", timeZone: "UTC" }).format(monthDate),
-        fullLabel: new Intl.DateTimeFormat("en", { month: "long", timeZone: "UTC" }).format(monthDate),
-        initial: monthInitials[index],
-        hours,
-        workedMinutes: avgMins,
-        hasRecord: countDays > 0,
-        workdayCount: countDays,
-        isToday: isCurrentMonth,
-      };
-    });
-
-    const workChartRows = chartPeriod === "daily" ? dailyRows : chartPeriod === "weekly" ? weeklyRows : monthlyRows;
-
-    // Attendance Card Data matching real statuses and targets
-    const attendanceCardData: AttendanceDayItem[] = dailyRows.map((day) => {
-      const reportItem = reportMap.get(day.id);
-      let pct: number | null = null;
-
-      if (day.isToday) {
-        if (isWorking || isOnBreak || isCompleted || (liveElapsedMinutes > 0)) {
-          const currentMins = day.workedMinutes ?? liveElapsedMinutes;
-          pct = targetConfigured
-            ? Math.min(100, Math.round((currentMins / expectedTargetMinutes) * 100))
-            : null;
-        } else if (reportItem) {
-          pct = reportItem.attendancePercent;
-        }
-      } else if (reportItem) {
-        pct = reportItem.attendancePercent;
-      }
-
-      return {
-        id: day.id,
-        day: day.initial,
-        fullDate: day.fullLabel,
-        attendancePercent: pct,
-        status: day.status as AttendanceReportStatus,
-        workedMinutes: day.workedMinutes,
-        holidayName: day.holidayName,
-        isToday: day.isToday,
-      };
-    });
-
-    return (
-      <div className="overview-grid overview-charts-grid">
-        <WorkHoursLollipopChart
-          period={chartPeriod}
-          onPeriodChange={onPeriodChange}
-          liveData={isWorking || isOnBreak || liveElapsedMinutes > 0}
-          data={workChartRows}
-        />
-
-        <AttendanceReportCard
-          data={attendanceCardData}
-          targetConfigured={targetConfigured}
-        />
-      </div>
-    );
-  }
 
   if (user.role === "ceo") {
     return (
@@ -905,7 +932,18 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
         </section>
       </div>
       <PendingAutoReport reports={data?.pendingAutoReports ?? []} notify={notify} onSubmitted={reload} timezone={data?.settings?.timezone} />
-      <OverviewCharts data={data} chartPeriod={chartPeriod} onPeriodChange={setChartPeriod} />
+      <OverviewCharts
+        data={data}
+        chartPeriod={chartPeriod}
+        onPeriodChange={setChartPeriod}
+        isWorking={isWorking}
+        isOnBreak={isOnBreak}
+        isCompleted={isCompleted}
+        liveElapsedMinutes={liveElapsedMinutes}
+        employeeAttendance={employeeAttendance}
+        isWorkingDay={isWorkingDay}
+        dayPolicy={dayPolicy}
+      />
       <CheckOutModal
         isOpen={checkoutModalOpen}
         onClose={() => setCheckoutModalOpen(false)}

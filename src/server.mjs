@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { createReadStream, existsSync } from "node:fs";
+import { createReadStream, existsSync, statSync } from "node:fs";
 import { extname, resolve, sep } from "node:path";
 import { createHash, randomBytes, createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -12,7 +12,6 @@ import {
   createApplicationOtp,
   evaluateAttendanceDayPolicy,
   hashPassword,
-  isCompanyHoliday,
   isSecondSaturday,
   localDateTimeToUtc,
   makeCompanyEmployeeId,
@@ -328,10 +327,11 @@ function smtpTransport() {
 
 async function drainOutbox() {
   if (drainingOutbox) return;
-  const transport = smtpTransport();
-  if (!transport) return;
   drainingOutbox = true;
+  let transport = null;
   try {
+    transport = smtpTransport();
+    if (!transport) return;
     const messages = db.prepare("SELECT * FROM email_outbox WHERE status = 'pending' AND attempts < 8 ORDER BY id LIMIT 5").all();
     for (const message of messages) {
       const claimed = db.prepare("UPDATE email_outbox SET status = 'sending', attempts = attempts + 1 WHERE id = ? AND status = 'pending'").run(message.id);
@@ -350,7 +350,14 @@ async function drainOutbox() {
         db.prepare("UPDATE email_outbox SET status = CASE WHEN attempts >= 8 THEN 'failed' ELSE 'pending' END, last_error = 'SMTP delivery failed' WHERE id = ?").run(message.id);
       }
     }
+  } catch {
+    // Outbox errors are retried on the next scheduled drain.
   } finally {
+    try {
+      transport?.close?.();
+    } catch {
+      // Ignore transport close errors.
+    }
     drainingOutbox = false;
   }
 }
@@ -414,7 +421,6 @@ function buildDashboard(user, context) {
   const holidaysMap = getCompanyHolidaysMap();
   const attendanceDayPolicy = evaluateAttendanceDayPolicy(today, holidaysMap);
   const expectedMinutes = attendancePolicyConfigured(settings) ? Number(settings.expected_working_minutes) : null;
-  const chartExpectedMinutes = expectedMinutes ?? 1440;
   const attendancePercentMinutes = expectedMinutes ?? 0;
   if (user.role === "ceo") {
     return {
@@ -493,7 +499,7 @@ function buildDashboard(user, context) {
                 WHERE lr.employee_id = e.id AND lr.status = 'approved'
                   AND lr.start_date <= calendar.day AND lr.end_date >= calendar.day
               )
-          ), 0) / (
+          ), 0) / NULLIF((
             SELECT COUNT(*) * ? FROM employees e JOIN users u ON u.id = e.user_id AND u.active = 1
             WHERE e.proposed_joining_date <= calendar.day
               AND NOT EXISTS (
@@ -501,7 +507,7 @@ function buildDashboard(user, context) {
                 WHERE lr.employee_id = e.id AND lr.status = 'approved'
                   AND lr.start_date <= calendar.day AND lr.end_date >= calendar.day
               )
-          ), 0) ELSE 0 END AS attendancePercent
+          ), 0), 0) ELSE 0 END AS attendancePercent
         FROM calendar
         WHERE strftime('%w', calendar.day) != '0'
           AND NOT (strftime('%w', calendar.day) = '6' AND CAST(strftime('%d', calendar.day) AS INTEGER) BETWEEN 8 AND 14)
@@ -516,8 +522,8 @@ function buildDashboard(user, context) {
       `).all(),
       recentApplications: db.prepare("SELECT reference, full_name AS name, employment_type AS employmentType, status, created_at AS createdAt FROM employee_applications ORDER BY id DESC LIMIT 5").all(),
       attendance: db.prepare(`
-        SELECT e.full_name AS name, e.employee_id AS employeeId, a.check_in AS checkIn, a.check_out AS checkOut,
-               a.worked_minutes AS workedMinutes
+        SELECT e.full_name AS name, e.employee_id AS employeeId, a.attendance_date AS date,
+               a.check_in AS checkIn, a.check_out AS checkOut, a.worked_minutes AS workedMinutes
         FROM attendance_records a JOIN employees e ON e.id = a.employee_id
         WHERE a.attendance_date = ? ORDER BY a.check_in DESC LIMIT 8
       `).all(today),
@@ -713,7 +719,7 @@ function buildDashboard(user, context) {
     const dayStr = d.toISOString().slice(0, 10);
     const isToday = dayStr === today;
     const dayPolicy = evaluateAttendanceDayPolicy(dayStr, holidaysMap);
-    const rec = isToday && liveAttendance ? liveAttendance : employeeRecordsMap.get(dayStr);
+    const rec = isToday && liveAttendance && liveAttendance.attendance_date === dayStr ? liveAttendance : employeeRecordsMap.get(dayStr);
     const hasApprovedLeave = employeeApprovedLeaves.some((l) => l.start_date <= dayStr && l.end_date >= dayStr);
     const hasException = employeeExceptions.has(dayStr);
 
@@ -893,22 +899,24 @@ async function sendApplicationOtp(body, context) {
 }
 
 function verifyApplicationOtp(body, context) {
-  const { sessionHash, verification } = getApplicationVerification(context);
   const code = requiredString(body.code, "Verification code", 6, 6).toUpperCase();
   if (!/^[A-HJ-NP-Z2-9]{6}$/.test(code)) fail(400, "Enter the six-character code from your message.");
-  if (verification.email_verified_at) return { status: 200, body: { ok: true, verified: true } };
-  if (!verification.email_code_hash || !verification.email_expires_at || Date.parse(verification.email_expires_at) <= Date.now()) {
-    fail(400, "This verification code is missing or expired. Request a new code.");
-  }
-  if (verification.email_attempts >= 5) fail(429, "Too many incorrect codes. Request a new verification code.");
-  if (!timingSafeHashEqual(hash(`${sessionHash}:email:${code}`), verification.email_code_hash)) {
-    db.prepare("UPDATE application_verifications SET email_attempts = email_attempts + 1 WHERE session_hash = ?").run(sessionHash);
-    fail(400, "That verification code is incorrect. Check it and try again.");
-  }
-  const verifiedAt = timestamp();
-  db.prepare("UPDATE application_verifications SET email_verified_at = ?, email_code_hash = NULL, email_expires_at = NULL, email_attempts = 0 WHERE session_hash = ?")
-    .run(verifiedAt, sessionHash);
-  return { status: 200, body: { ok: true, verified: true } };
+  return withTransaction(() => {
+    const { sessionHash, verification } = getApplicationVerification(context);
+    if (verification.email_verified_at) return { status: 200, body: { ok: true, verified: true } };
+    if (!verification.email_code_hash || !verification.email_expires_at || Date.parse(verification.email_expires_at) <= Date.now()) {
+      fail(400, "This verification code is missing or expired. Request a new code.");
+    }
+    if (verification.email_attempts >= 5) fail(429, "Too many incorrect codes. Request a new verification code.");
+    if (!timingSafeHashEqual(hash(`${sessionHash}:email:${code}`), verification.email_code_hash)) {
+      db.prepare("UPDATE application_verifications SET email_attempts = email_attempts + 1 WHERE session_hash = ?").run(sessionHash);
+      fail(400, "That verification code is incorrect. Check it and try again.");
+    }
+    const verifiedAt = timestamp();
+    db.prepare("UPDATE application_verifications SET email_verified_at = ?, email_code_hash = NULL, email_expires_at = NULL, email_attempts = 0 WHERE session_hash = ?")
+      .run(verifiedAt, sessionHash);
+    return { status: 200, body: { ok: true, verified: true } };
+  });
 }
 
 function createApplication(body, context) {
@@ -985,10 +993,11 @@ function createApplication(body, context) {
 
   return withTransaction(() => {
     const alreadyApplied = db.prepare(`
-      SELECT 1 FROM users WHERE email = ?
-      UNION ALL SELECT 1 FROM employee_applications WHERE email = ? AND status = 'pending'
+      SELECT 1 FROM users WHERE email = ? COLLATE NOCASE
+      UNION ALL SELECT 1 FROM employee_applications WHERE email = ? COLLATE NOCASE AND status = 'pending'
       LIMIT 1
     `).get(email, email);
+    if (alreadyApplied) fail(409, "An active account or pending application already exists for this email address.");
     // Application references are opaque bearer tokens, not predictable employee IDs.
     // Employee IDs are allocated separately during CEO approval.
     const reference = `MM-APP-${randomBytes(16).toString("hex").toUpperCase()}`;
@@ -1321,8 +1330,11 @@ async function route(req, res, context, body, url) {
       ) LIMIT 1
     `).get(identifier, identifier, identifier, identifier);
     if (!user) fail(401, "Email/employee ID or password is incorrect.");
-    // The reserved development identity must not authenticate in production.
-    if (isProduction && user.email.toLowerCase() === DEMO_CREDENTIALS.ceo.email) {
+    // Reserved development identities must not authenticate in production.
+    if (
+      isProduction &&
+      (user.email.toLowerCase() === DEMO_CREDENTIALS.ceo.email || user.email.toLowerCase() === DEMO_CREDENTIALS.employee.email)
+    ) {
       fail(401, "Email/employee ID or password is incorrect.");
     }
     if (!user.active || !user.password_hash || !verifyPassword(password, user.password_hash)) {
@@ -1578,26 +1590,28 @@ async function route(req, res, context, body, url) {
     const settings = settingsObject();
     const zone = settings.timezone || "Asia/Kolkata";
     const date = currentDateInZone(zone, undefined, context);
-    let record = db.prepare("SELECT * FROM attendance_records WHERE employee_id = ? AND attendance_date = ?").get(employee.id, date);
-    if (!record || record.check_out) {
-      const openRecord = db.prepare("SELECT * FROM attendance_records WHERE employee_id = ? AND check_out IS NULL ORDER BY attendance_date DESC, check_in DESC LIMIT 1").get(employee.id);
-      if (openRecord) {
-        record = openRecord;
+    return withTransaction(() => {
+      let record = db.prepare("SELECT * FROM attendance_records WHERE employee_id = ? AND attendance_date = ?").get(employee.id, date);
+      if (!record || record.check_out) {
+        const openRecord = db.prepare("SELECT * FROM attendance_records WHERE employee_id = ? AND check_out IS NULL ORDER BY attendance_date DESC, check_in DESC LIMIT 1").get(employee.id);
+        if (openRecord) {
+          record = openRecord;
+        }
       }
-    }
-    if (!record) fail(409, "Check in before starting a break.");
-    if (record.check_out) fail(409, "Attendance session is already completed.");
+      if (!record) fail(409, "Check in before starting a break.");
+      if (record.check_out) fail(409, "Attendance session is already completed.");
 
-    const openBreak = db.prepare("SELECT * FROM attendance_breaks WHERE attendance_record_id = ? AND break_end IS NULL").get(record.id);
-    if (openBreak || record.status === "on_break") {
-      fail(409, "You are already on a break.");
-    }
+      const openBreak = db.prepare("SELECT * FROM attendance_breaks WHERE attendance_record_id = ? AND break_end IS NULL").get(record.id);
+      if (openBreak || record.status === "on_break") {
+        fail(409, "You are already on a break.");
+      }
 
-    const now = timestamp();
-    db.prepare("INSERT INTO attendance_breaks(attendance_record_id, break_start) VALUES (?, ?)").run(record.id, now);
-    db.prepare("UPDATE attendance_records SET status = 'on_break' WHERE id = ?").run(record.id);
-    audit(user.user_id, "attendance.break_start", "attendance_record", record.id);
-    return { status: 200, body: { breakStart: now, status: "on_break" } };
+      const now = timestamp();
+      db.prepare("INSERT INTO attendance_breaks(attendance_record_id, break_start) VALUES (?, ?)").run(record.id, now);
+      db.prepare("UPDATE attendance_records SET status = 'on_break' WHERE id = ?").run(record.id);
+      audit(user.user_id, "attendance.break_start", "attendance_record", record.id);
+      return { status: 200, body: { breakStart: now, status: "on_break" } };
+    });
   }
   if (method === "POST" && path === "/api/attendance/break/resume") {
     const user = requireUser(context);
@@ -1605,33 +1619,35 @@ async function route(req, res, context, body, url) {
     const settings = settingsObject();
     const zone = settings.timezone || "Asia/Kolkata";
     const date = currentDateInZone(zone, undefined, context);
-    let record = db.prepare("SELECT * FROM attendance_records WHERE employee_id = ? AND attendance_date = ?").get(employee.id, date);
-    if (!record || record.check_out) {
-      const openRecord = db.prepare("SELECT * FROM attendance_records WHERE employee_id = ? AND check_out IS NULL ORDER BY attendance_date DESC, check_in DESC LIMIT 1").get(employee.id);
-      if (openRecord) {
-        record = openRecord;
+    return withTransaction(() => {
+      let record = db.prepare("SELECT * FROM attendance_records WHERE employee_id = ? AND attendance_date = ?").get(employee.id, date);
+      if (!record || record.check_out) {
+        const openRecord = db.prepare("SELECT * FROM attendance_records WHERE employee_id = ? AND check_out IS NULL ORDER BY attendance_date DESC, check_in DESC LIMIT 1").get(employee.id);
+        if (openRecord) {
+          record = openRecord;
+        }
       }
-    }
-    if (!record) fail(409, "Check in before resuming work.");
-    if (record.check_out) fail(409, "Attendance session is already completed.");
+      if (!record) fail(409, "Check in before resuming work.");
+      if (record.check_out) fail(409, "Attendance session is already completed.");
 
-    const openBreak = db.prepare("SELECT * FROM attendance_breaks WHERE attendance_record_id = ? AND break_end IS NULL ORDER BY break_start DESC LIMIT 1").get(record.id);
-    if (!openBreak) {
-      fail(409, "No active break found to resume.");
-    }
+      const openBreak = db.prepare("SELECT * FROM attendance_breaks WHERE attendance_record_id = ? AND break_end IS NULL ORDER BY break_start DESC LIMIT 1").get(record.id);
+      if (!openBreak) {
+        fail(409, "No active break found to resume.");
+      }
 
-    const now = timestamp();
-    db.prepare("UPDATE attendance_breaks SET break_end = ? WHERE id = ?").run(now, openBreak.id);
+      const now = timestamp();
+      db.prepare("UPDATE attendance_breaks SET break_end = ? WHERE id = ?").run(now, openBreak.id);
 
-    const breakSumRow = db.prepare(`
-      SELECT SUM(MAX(0, CAST((julianday(break_end) - julianday(break_start)) * 1440 AS INTEGER))) AS total
-      FROM attendance_breaks WHERE attendance_record_id = ? AND break_end IS NOT NULL
-    `).get(record.id);
-    const totalBreakMinutes = breakSumRow?.total || 0;
+      const breakSumRow = db.prepare(`
+        SELECT SUM(MAX(0, CAST((julianday(break_end) - julianday(break_start)) * 1440 AS INTEGER))) AS total
+        FROM attendance_breaks WHERE attendance_record_id = ? AND break_end IS NOT NULL
+      `).get(record.id);
+      const totalBreakMinutes = breakSumRow?.total || 0;
 
-    db.prepare("UPDATE attendance_records SET status = 'active', break_minutes = ? WHERE id = ?").run(totalBreakMinutes, record.id);
-    audit(user.user_id, "attendance.break_resume", "attendance_record", record.id);
-    return { status: 200, body: { breakEnd: now, breakMinutes: totalBreakMinutes, status: "active" } };
+      db.prepare("UPDATE attendance_records SET status = 'active', break_minutes = ? WHERE id = ?").run(totalBreakMinutes, record.id);
+      audit(user.user_id, "attendance.break_resume", "attendance_record", record.id);
+      return { status: 200, body: { breakEnd: now, breakMinutes: totalBreakMinutes, status: "active" } };
+    });
   }
   if (method === "POST" && path === "/api/attendance/check-out") {
     const user = requireUser(context);
@@ -1692,11 +1708,12 @@ async function route(req, res, context, body, url) {
       totalBreakMinutes = breakSumRow?.total || 0;
 
       minutes = workedMinutes(record.check_in, now, totalBreakMinutes);
-      db.prepare(`
+      const checkoutResult = db.prepare(`
         UPDATE attendance_records
         SET check_out = ?, worked_minutes = ?, break_minutes = ?, checkout_reason = ?, checkout_note = ?, status = 'completed'
         WHERE id = ? AND check_out IS NULL
       `).run(now, minutes, totalBreakMinutes, reason, note, record.id);
+      if (checkoutResult.changes !== 1) fail(409, "Attendance session is already completed.");
 
       if (reason === "workday_complete" && workSummary) {
         db.prepare(`
@@ -1833,8 +1850,9 @@ async function route(req, res, context, body, url) {
       }
       const empParam = url.searchParams.get("employeeId");
       if (empParam) {
-        sql += " AND (e.employee_id = ? OR e.full_name LIKE ?)";
-        params.push(empParam, `%${empParam}%`);
+        sql += " AND (e.employee_id = ? OR e.full_name LIKE ? OR r.work_summary LIKE ? OR COALESCE(r.project_reference, '') LIKE ? OR COALESCE(r.blockers, '') LIKE ?)";
+        const pattern = `%${empParam}%`;
+        params.push(empParam, pattern, pattern, pattern, pattern);
       }
       const deptParam = url.searchParams.get("department");
       if (deptParam) {
@@ -1980,11 +1998,12 @@ async function route(req, res, context, body, url) {
     const ceoNotes = body.notes ? String(body.notes).slice(0, 500) : null;
     const employeeUser = db.prepare("SELECT u.id, u.email FROM employees e JOIN users u ON u.id = e.user_id WHERE e.id = ?").get(request.employee_id);
     withTransaction(() => {
-      db.prepare(`
+      const leaveUpdate = db.prepare(`
         UPDATE leave_requests
         SET status = ?, pay_treatment = ?, ceo_decision_notes = ?, reviewed_by = ?, reviewed_at = ?
         WHERE id = ? AND status = 'pending'
       `).run(decision, finalPayTreatment, ceoNotes, user.user_id, timestamp(), request.id);
+      if (leaveUpdate.changes !== 1) fail(409, "This leave request has already been reviewed.");
       db.prepare("INSERT INTO leave_approvals(leave_request_id, reviewer_user_id, decision, reason) VALUES (?, ?, ?, ?)")
         .run(request.id, user.user_id, decision, reason || ceoNotes);
       const treatmentLabel = request.policy_mode === "personal"
@@ -2193,12 +2212,13 @@ async function route(req, res, context, body, url) {
     const role = body.role;
     if (!["team_lead", "employee"].includes(role)) fail(400, "Role must be Team Lead or employee.");
     if (!db.prepare("SELECT id FROM teams WHERE id = ?").get(teamId) || !db.prepare("SELECT id FROM employees WHERE id = ?").get(employeeId)) fail(404, "Team or employee not found.");
+    const targetAccount = db.prepare("SELECT u.id AS user_id, u.role FROM employees e JOIN users u ON u.id = e.user_id WHERE e.id = ?").get(employeeId);
+    if (targetAccount?.role === "ceo") fail(400, "Cannot reassign or downgrade the CEO account via team assignment.");
     withTransaction(() => {
       db.prepare("DELETE FROM team_members WHERE employee_id = ?").run(employeeId);
       db.prepare("INSERT INTO team_members(team_id, employee_id) VALUES (?, ?)").run(teamId, employeeId);
-      const targetUserId = db.prepare("SELECT user_id FROM employees WHERE id = ?").get(employeeId).user_id;
-      db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, targetUserId);
-      db.prepare("DELETE FROM sessions WHERE user_id = ?").run(targetUserId);
+      db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, targetAccount.user_id);
+      db.prepare("DELETE FROM sessions WHERE user_id = ?").run(targetAccount.user_id);
       db.prepare("UPDATE employees SET team_id = ? WHERE id = ?").run(teamId, employeeId);
       audit(user.user_id, "team.member_assigned", "employee", employeeId);
     });
@@ -2241,7 +2261,10 @@ async function route(req, res, context, body, url) {
       }
       setSetting(key, sanitized);
     }
-    const confirmed = body.attendance_policy_confirmed === "true";
+    const currentBeforeConfirm = settingsObject();
+    const confirmed = ("attendance_policy_confirmed" in body
+      ? body.attendance_policy_confirmed
+      : currentBeforeConfirm.attendance_policy_confirmed) === "true";
     if (confirmed) {
       const current = settingsObject();
       const expectedMinutes = Number(current.expected_working_minutes);
@@ -2251,7 +2274,7 @@ async function route(req, res, context, body, url) {
         fail(400, "Enter the approved expected workday duration before confirming the attendance policy.");
       }
       if (endMinutes <= startMinutes) fail(400, "Scheduled end must be later than scheduled start on the same day.");
-    } else {
+    } else if ("attendance_policy_confirmed" in body) {
       setSetting("expected_working_minutes", "");
     }
     setSetting("attendance_policy_confirmed", confirmed ? "true" : "false");
@@ -2496,7 +2519,7 @@ function serveStatic(req, res, pathname) {
     res.writeHead(403).end("Forbidden");
     return;
   }
-  if (!existsSync(target)) {
+  if (!existsSync(target) || !statSync(target).isFile()) {
     const acceptsHtml = (req.headers.accept ?? "").includes("text/html");
     if (extname(decodedPathname) || !acceptsHtml) {
       res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }).end("Not found.");
@@ -2510,7 +2533,12 @@ function serveStatic(req, res, pathname) {
     "Cache-Control": target.endsWith("index.html") ? "no-cache" : "public, max-age=31536000, immutable",
   });
   if (req.method === "HEAD") return res.end();
-  createReadStream(target).pipe(res);
+  const stream = createReadStream(target);
+  stream.on("error", () => {
+    if (!res.headersSent) res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end();
+  });
+  stream.pipe(res);
 }
 
 const server = createServer(async (req, res) => {
