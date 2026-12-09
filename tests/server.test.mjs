@@ -806,10 +806,7 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   const deniedEmployeeAssignment = await request("/api/tasks", { jar: employeeJar, csrf: employeeCsrf, method: "POST", body: { title: "Unauthorized task", description: "This should be blocked.", assigneeId: employeeRow.id, dueDate: taskPolicy.payload.today, priority: "normal" } });
   assert.equal(deniedEmployeeAssignment.status, 403);
   const demoAccountsResponse = await request("/api/auth/demo-accounts");
-  assert.equal(demoAccountsResponse.status, 200);
-  assert.equal(demoAccountsResponse.payload.enabled, false);
-  assert.deepEqual(demoAccountsResponse.payload.accounts, []);
-  assert.equal(JSON.stringify(demoAccountsResponse.payload).includes("password"), false);
+  assert.equal(demoAccountsResponse.status, 404);
 
   const demoCeoJar = {};
   const meCeo = await request("/api/auth/me", { jar: demoCeoJar });
@@ -819,7 +816,7 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
     method: "POST",
     body: { role: "ceo" },
   });
-  assert.equal(demoCeoLogin.status, 403);
+  assert.equal(demoCeoLogin.status, 404);
 
   const demoEmployeeLogin = await request("/api/auth/demo-login", {
     jar: demoCeoJar,
@@ -827,7 +824,7 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
     method: "POST",
     body: { role: "employee" },
   });
-  assert.equal(demoEmployeeLogin.status, 403);
+  assert.equal(demoEmployeeLogin.status, 404);
 
   await waitUntil(
     () => adminDb.prepare("SELECT COUNT(*) AS count FROM email_outbox WHERE status = 'sending' AND recipient != ?").get("test@example.test").count === 0,

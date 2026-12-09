@@ -5,7 +5,6 @@ import { AuthAside, AuthShellBackgroundIcons } from "../../components/layout";
 
 export interface LoginProps {
   onLogin: (identifier: string, password: string) => Promise<void>;
-  onDemoLogin?: (role: "ceo") => Promise<void>;
   onRegister: () => void;
   onForgot: () => void;
   initialIdentifier?: string;

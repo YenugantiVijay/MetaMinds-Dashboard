@@ -29,27 +29,11 @@ Reference lists for verification:
 
 The full-page profile supports self-service phone, address and emergency-contact updates. Employee ID, official name, role, job title and work email are deliberately read-only and require authorized management verification to change.
 
-**Sensitive information:** PAN, Aadhaar, bank account details, educational certificates and other ID documents are not accepted through the standard profile API. Uploading such data requires explicit privacy/retention policies, private encrypted storage, size/type checks, authorization, auditing and a vetted identity-verification process. Until those controls exist, the UI gives an honest restricted state rather than an insecure upload field.
+**Sensitive information:** Registration requires the applicant's 10th/SSC, Intermediate/12th and highest education certificates, plus PAN and Aadhaar front/back scans. The application API validates and encrypts uploaded documents at rest and restricts review to the CEO role. Define a retention and deletion policy before using real identity documents.
 
-### Controlled local development reset
+### Full local data reset
 
-GitHub does not contain or provide access to the developer's local SQLite database. Merely merging this code does **not** remove existing employee accounts.
-
-The previous broad deletion scripts have been replaced/disabled for safety. To review counts in an explicitly designated disposable development database:
-
-```sh
-DATA_DIR=/absolute/path/to/disposable-test-data NODE_ENV=development node scripts/cleanup-employee-accounts.mjs
-```
-
-To execute after independently verifying the preview and backup destination:
-
-```sh
-DATA_DIR=/absolute/path/to/disposable-test-data NODE_ENV=development node scripts/cleanup-employee-accounts.mjs --execute --confirm-disposable-data
-```
-
-On Windows PowerShell, assign `$env:DATA_DIR` and `$env:NODE_ENV` before running Node.
-
-The script backs up the SQLite database and encryption key, preserves the CEO demo credential and company configuration, nulls deleted-user references in immutable audit records, and deletes only records associated with the removed non-CEO accounts. Application submissions that cannot be confidently linked to a deleted employee are deliberately retained. **Never run this against real or production employee records.**
+The guarded reset flow is documented in the root README. It runs only against the default local database, requires explicit execution flags, and removes records and private backups. It does not run during normal startup.
 
 ## Validation
 

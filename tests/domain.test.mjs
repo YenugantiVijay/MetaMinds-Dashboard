@@ -5,6 +5,7 @@ import {
   createApplicationOtp,
   evaluateAttendanceDayPolicy,
   hashPassword,
+  makeAvailableCompanyEmployeeId,
   localDateTimeToUtc,
   makeCompanyEmployeeId,
   isSecondSaturday,
@@ -27,6 +28,18 @@ test("employee ID sequences are positive, numeric, and zero-padded", () => {
   assert.throws(() => makeCompanyEmployeeId(2026, "0000"), /positive/);
   assert.throws(() => makeCompanyEmployeeId(2026, "1A"), /positive/);
   assert.throws(() => makeCompanyEmployeeId(2026, 10000), /positive/);
+});
+
+test("employee ID allocation preserves format and guarantees a free code", () => {
+  const used = new Set(["MM-2026-1111", "MM-2026-1112"]);
+  const next = makeAvailableCompanyEmployeeId(2026, used);
+  assert.match(next, /^MM-2026-[1-9]{4}$/);
+  assert.equal(used.has(next), false);
+  const exhausted = new Set(Array.from({ length: 9 ** 4 }, (_, index) => {
+    const digits = index.toString(9).padStart(4, "0").replace(/[0-8]/g, (digit) => String(Number(digit) + 1));
+    return `MM-2026-${digits}`;
+  }));
+  assert.throws(() => makeAvailableCompanyEmployeeId(2026, exhausted), /All 6561 employee IDs/);
 });
 
 test("company working calendar consistently excludes Sundays, second Saturdays, and holidays", () => {

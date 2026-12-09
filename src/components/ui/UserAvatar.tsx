@@ -4,7 +4,7 @@ export interface UserAvatarProps {
 }
 
 export function UserAvatar({ user, className = "" }: UserAvatarProps) {
-  const fallback = "/demo-avatar.svg";
+  const fallback = "/default-avatar.svg";
   return (
     <img
       className={`user-avatar ${className}`}

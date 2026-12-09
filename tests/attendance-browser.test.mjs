@@ -640,7 +640,7 @@ test("Scenario 12 — Full-page profile editor and reason-only leave calendar wo
   await page.locator(".hub-heading-icon img.hub-heading-photo").waitFor({ state: "visible" });
   await page.getByRole("button", { name: "Remove" }).click();
   await page.locator(".hub-heading-icon img.hub-heading-photo").waitFor({ state: "hidden" });
-  assert.equal(await page.locator(".profile-capsule-avatar").getAttribute("src"), "/demo-avatar.svg");
+  assert.equal(await page.locator(".profile-capsule-avatar").getAttribute("src"), "/default-avatar.svg");
 
   await page.locator(".side-nav button:has-text('Leave & Calendar')").first().click();
   await page.getByRole("heading",{name:"Leave & Calendar",exact:true}).waitFor({state:"visible"});

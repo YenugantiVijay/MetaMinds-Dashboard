@@ -30,6 +30,22 @@ export function makeCompanyEmployeeId(year, code) {
   return `MM-${year}-${codeStr}`;
 }
 
+export function makeAvailableCompanyEmployeeId(year, existingIds) {
+  const capacity = 9 ** 4;
+  const start = randomInt(capacity);
+  for (let offset = 0; offset < capacity; offset += 1) {
+    let value = (start + offset) % capacity;
+    let code = "";
+    for (let place = 0; place < 4; place += 1) {
+      code = String((value % 9) + 1) + code;
+      value = Math.floor(value / 9);
+    }
+    const candidate = makeCompanyEmployeeId(year, code);
+    if (!existingIds.has(candidate)) return candidate;
+  }
+  throw new Error(`All ${capacity} employee IDs for ${year} are already in use.`);
+}
+
 export function createApplicationOtp() {
   const values = Array.from({ length: 6 }, (_, index) => {
     if (index === 0) return OTP_DIGITS[randomInt(OTP_DIGITS.length)];

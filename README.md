@@ -35,7 +35,7 @@ This build covers the main onboarding and basic people workflows; it does **not*
 - Permission requests/reviews for an absence exception and configurable weekly-off calendars are not yet available in the UI. Attendance correction requests now require an authorized manager review. Sunday is currently treated as the weekly off.
 - Payroll API reads, generation, and disbursement are explicitly blocked with HTTP 503 until company-approved salary structures, payable-day rules, statutory deductions, tax treatment, and effective dates are configured. Employee onboarding does not fabricate salary components from the discussed salary field.
 - The email outbox runs in the API process. Configure and test a production mail provider, reliable job processing, delivery monitoring, and backup/restore before use.
-- Demo/production seed data is not inserted by default. Synthetic chart samples are explicitly labeled, and KPI counts remain database-derived. The guarded demo seeder is for local development only.
+- Dashboard KPIs and charts use database records; empty charts show a clear no-data state. No demo accounts or employee data are seeded.
 - A general roles/permissions editor and account deactivation workflow are not yet available. Team assignment remains CEO-controlled; Team Leads can assign work to their own active employee members.
 - Table pagination/sorting, global search, and dedicated correction/exception review screens are not implemented.
 - Full database encryption at rest, production backup and restore procedures, retention/deletion automation, external security review, and a MySQL deployment have not been completed.
@@ -54,15 +54,7 @@ npm run setup:admin
 npm run dev
 ```
 
-The setup command asks for the initial CEO/MD email and accepts the password without echoing it. It refuses to create a second CEO. No default credentials or demo employees are created automatically. To add a local CEO demo login, explicitly enable the guarded setup command in a non-production PowerShell session:
-
-```powershell
-$env:DEMO_SETUP_ENABLED = "true"
-npm run setup:demo
-Remove-Item Env:DEMO_SETUP_ENABLED
-```
-
-The command creates local demo accounts for `demo.ceo@metaminds.local` and `demo.lead@metaminds.local`, prints newly generated passwords once, and leaves existing demo accounts unchanged. The Team Lead is assigned a demo team and employee ID. The command is unavailable when `NODE_ENV=production`. Both accounts have privileged access; never expose them to production. The in-app demo sign-in shortcut currently supports only the CEO account. The development frontend is at `http://localhost:5173`.
+The setup command asks for the first CEO/MD email and accepts the password without echoing it. It refuses to create a second CEO. The project has no demo-account seeder or demo sign-in shortcut. The development frontend is at `http://localhost:5173`.
 
 To run the API and production frontend after building:
 
@@ -86,29 +78,17 @@ For Gmail, use `smtp.gmail.com`, port `465`, `SMTP_SECURE=true`, and your Gmail 
 
 Application email OTPs are six characters, contain letters and digits, expire after 10 minutes, and are limited to five verification attempts. Sending a real verification email requires SMTP credentials; when SMTP is unavailable, the form reports the configuration error instead of bypassing verification or claiming a code was sent. The application password is activated only after CEO approval. The “Email JS” request is implemented as server-rendered JavaScript Nodemailer templates over SMTP, rather than a browser-side EmailJS integration, so SMTP credentials are not exposed to applicants.
 
-## Fresh-start employee data reset (local development only)
+## Full local data reset
 
-To start testing with an **empty employee directory** while keeping the current CEO demo login, first update your local checkout to the latest `main` and **close any currently running MetaMinds server**.
-
-From the MetaMinds project directory on your Windows PC, run:
+The explicit reset command clears all records from the default private local database, removes its application encryption key and deletes private database backups. It preserves the database schema and migration history. Ordinary `npm run dev` does not reset data. Close the local API before running this command.
 
 ```powershell
-npm run dev:fresh
+npm run reset:all
+npm run reset:all -- --execute --confirm-delete-all-local-data
+npm run setup:admin
 ```
 
-This is a deliberate, one-time action **only when you run this special command**; ordinary `npm run dev` never resets data.
-
-- Runs against the default private local database at `%USERPROFILE%\\.meta-minds-portal\\portal.sqlite` only; refuses production/remote configurations and a running local API server.
-- Verifies and preserves the single CEO demo user, its password hash, role and active state. No new employee/demo accounts are seeded.
-- Performs a verified SQLite backup (including the `.application-key`) under `%USERPROFILE%\\.meta-minds-portal\\backups\\` before deletion.
-- Clears non-CEO users, employee profiles, attendance and breaks, leave requests, pending applicant/OTP records, private-document **database references**, work reports, payroll draft records, email outbox entries, notifications and synthetic local audit/feed history. Removes demo-only team metadata. Clears employee ID counters for a fresh development cycle.
-- Preserves the company's holidays, working-time policies, approved leave types, departments and regular teams. The CEO is signed out and must sign in again.
-- Validates remaining counts, database foreign keys and CEO identity before committing the deletion.
-- Starts the development server after the successful reset.
-
-To reset without starting the server, run `npm run reset:employees`. To verify again without modifying data, run `npm run verify:reset`.
-
-**This cannot be performed through GitHub alone:** employee data lives on the Windows PC, not inside the repository. **Do not run against real employee records.** The backup still holds the old data and should be protected or handled under an approved retention/deletion policy. Physical file attachments outside SQLite, external service data, and previously exported copies are not automatically removed.
+The first command previews record counts only. The second permanently deletes local app data and private backups and rotates the document encryption key. It refuses a nonlocal configuration or a running API. Create the initial CEO account after the reset. Files exported outside the private database directory are not part of this reset.
 
 ## Database, migrations, and tests
 

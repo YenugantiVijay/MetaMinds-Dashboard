@@ -38,7 +38,7 @@ GitHub cannot access a developer's local `%USERPROFILE%\\.meta-minds-portal\\por
 powershell -ExecutionPolicy Bypass -File .\\scripts\\reset-local-test-employees.ps1
 ```
 
-The Windows helper now invokes the explicitly requested **full fresh-start reset** (equivalent to `npm run reset:employees`) against the default local development database. It verifies a SQLite + encryption-key backup, retains the CEO demo account and company config, and clears non-CEO test accounts, candidate applications, attendance, leaves and old in-app notifications/feed, including synthetic development audit events. **It has NOT been executed against your Windows database through GitHub.** Use only with disposable test records. The backup still contains the previous data.
+The previous employee-only reset helper has been removed. For a complete local data reset, use the guarded `npm run reset:all -- --execute --confirm-delete-all-local-data` command documented in the README. It removes private backups and the encryption key as well as database records.
 
 ## Validation
 Run `npm run check`, `npm run build`, `npm test` on Node 26. Regression coverage includes official holiday provenance, optional dates, CEO authorization, closure overlap, future corrections, and browser today-navigation behavior. No new payroll actions are added.

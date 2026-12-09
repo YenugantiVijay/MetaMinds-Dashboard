@@ -13,14 +13,13 @@ import {
   evaluateAttendanceDayPolicy,
   hashPassword,
   isSecondSaturday,
+  makeAvailableCompanyEmployeeId,
   localDateTimeToUtc,
-  makeCompanyEmployeeId,
   validateUploadedDataUrl,
   verifyPassword,
   workedMinutes,
 } from "./domain.mjs";
 import { applicationApprovedEmail, applicationOtpEmail, applicationSubmittedEmail } from "./email-templates.mjs";
-import { DEMO_CREDENTIALS, ensureDemoAccounts } from "./demo-accounts.mjs";
 import { runAttendanceAutomation, ATTENDANCE_TARGET_MINUTES, ATTENDANCE_WARNING_ELAPSED_MINUTES, ATTENDANCE_MAX_ELAPSED_MINUTES } from "./attendance-automation.mjs";
 import { employeeSelfService } from "./hr-self-service.mjs";
 
@@ -1074,10 +1073,9 @@ function approveApplication(user, applicationId) {
     if (application.status !== "pending") fail(409, "This application has already been reviewed.");
 
     const currentYear = Number(currentDateInZone().slice(0, 4));
-    let employeeId = makeCompanyEmployeeId(currentYear);
-    while (db.prepare("SELECT 1 FROM employees WHERE employee_id = ?").get(employeeId)) {
-      employeeId = makeCompanyEmployeeId(currentYear);
-    }
+    const existingIds = new Set(db.prepare("SELECT employee_id FROM employees WHERE employee_id LIKE ?")
+      .all(`MM-${currentYear}-%`).map((row) => row.employee_id));
+    const employeeId = makeAvailableCompanyEmployeeId(currentYear, existingIds);
     let departmentId = null;
     if (application.department) {
       db.prepare("INSERT OR IGNORE INTO departments(name) VALUES (?)").run(application.department);
@@ -1287,34 +1285,6 @@ async function route(req, res, context, body, url) {
   if (method === "GET" && path === "/api/auth/me") {
     return { status: 200, body: { user: safeUser(context.user), csrfToken: context.csrf } };
   }
-  if (method === "GET" && path === "/api/auth/demo-accounts") {
-    const enabled = !isProduction && process.env.DEMO_LOGIN_ENABLED === "true";
-    return { status: 200, body: {
-      enabled,
-      accounts: enabled ? [{
-        role: "ceo",
-        title: "CEO & Executive Portal",
-        email: DEMO_CREDENTIALS.ceo.email,
-        badge: "Executive Leadership",
-        description: "Workforce metrics, employee approvals, audit trails, and company policies",
-      }] : [],
-    } };
-  }
-  if (method === "POST" && path === "/api/auth/demo-login") {
-    const localOrigin = ["localhost", "127.0.0.1", "[::1]"].includes(appUrl.hostname);
-    const address = req.socket?.remoteAddress ?? "";
-    const localConnection = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(address);
-    if (isProduction || process.env.DEMO_LOGIN_ENABLED !== "true" || !localOrigin || !localConnection) {
-      fail(403, "Demo sign-in is not available.");
-    }
-    if (body.role !== "ceo") fail(400, "Invalid demo role.");
-    const user = db.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE AND active = 1").get(DEMO_CREDENTIALS.ceo.email);
-    if (!user || user.role !== "ceo") fail(404, "Demo CEO account is not configured.");
-    if (context.jar.mm_session) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hash(context.jar.mm_session));
-    const session = makeSession(res, user.id);
-    audit(user.id, "auth.demo_login", "user", user.id);
-    return { status: 200, body: { user: safeUser(sessions.get(hash(session.rawSession), timestamp())), csrfToken: session.csrf } };
-  }
   if (method === "POST" && path === "/api/auth/login") {
     const identifier = requiredString(body.identifier, "Email or employee ID", 254).toLowerCase();
     const password = requiredString(body.password, "Password", 256, 1);
@@ -1325,18 +1295,9 @@ async function route(req, res, context, body, url) {
       WHERE (
         u.email = ? COLLATE NOCASE
         OR e.employee_id = ? COLLATE NOCASE
-        OR (? = 'ceo' AND u.email = 'demo.ceo@metaminds.local')
-        OR (? = 'employee' AND u.email = 'demo.employee@metaminds.local')
       ) LIMIT 1
-    `).get(identifier, identifier, identifier, identifier);
+    `).get(identifier, identifier);
     if (!user) fail(401, "Email/employee ID or password is incorrect.");
-    // Reserved development identities must not authenticate in production.
-    if (
-      isProduction &&
-      (user.email.toLowerCase() === DEMO_CREDENTIALS.ceo.email || user.email.toLowerCase() === DEMO_CREDENTIALS.employee.email)
-    ) {
-      fail(401, "Email/employee ID or password is incorrect.");
-    }
     if (!user.active || !user.password_hash || !verifyPassword(password, user.password_hash)) {
       fail(401, "Email/employee ID or password is incorrect.");
     }
@@ -2833,13 +2794,6 @@ setInterval(() => {
   void drainOutbox();
 }, 60_000).unref();
 void drainOutbox();
-if (!isProduction) {
-  try {
-    ensureDemoAccounts();
-  } catch (error) {
-    console.error("Failed to ensure demo accounts", error);
-  }
-}
 server.listen(port, () => {
   console.log(`MetaMinds Pvt. Ltd. portal API listening on http://localhost:${port}`);
   if (!smtpConfiguration().configured) console.log(smtpConfiguration().message);

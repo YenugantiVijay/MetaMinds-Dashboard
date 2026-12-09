@@ -568,18 +568,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
     const teamRows = Array.isArray(data?.attendance) ? data.attendance : [];
     const teamTrend = data?.attendanceTrend ?? [];
     const hasTeamHours = teamTrend.some((item) => item.averageMinutes !== null && item.averageMinutes > 0);
-    const chartRows = (
-      hasTeamHours
-        ? teamTrend
-        : Array.from({ length: 7 }, (_, index) => {
-            const date = new Date(`${data?.today ?? new Date().toISOString().slice(0, 10)}T00:00:00Z`);
-            date.setUTCDate(date.getUTCDate() - (6 - index));
-            return {
-              date: date.toISOString().slice(0, 10),
-              averageMinutes: [408, 444, 372, 486, 426, 354, 456][index],
-            };
-          })
-    ).map((item) => ({
+    const chartRows = teamTrend.map((item) => ({
       day: new Intl.DateTimeFormat("en", { weekday: "short", timeZone: "UTC" }).format(
         new Date(`${item.date}T00:00:00Z`)
       ),
@@ -629,12 +618,12 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
                 <h2>Team work-hours trend</h2>
                 <p>Average recorded hours per day · last 7 days</p>
               </div>
-              <span className={`panel-badge ${hasTeamHours ? "" : "sample-badge"}`}>
-                {hasTeamHours ? "Live data" : "Sample data"}
+              <span className="panel-badge">
+                {hasTeamHours ? "Live data" : "No data yet"}
               </span>
             </div>
             <div className="chart-wrap">
-              <ResponsiveContainer width="100%" height="100%">
+              {hasTeamHours ? <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={chartRows} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
                   <CartesianGrid vertical={false} stroke="#edf0f3" />
                   <XAxis
@@ -657,7 +646,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
                     maxBarSize={44}
                   />
                 </BarChart>
-              </ResponsiveContainer>
+              </ResponsiveContainer> : <p className="muted-cell" role="status">Recorded work hours will appear here when your team starts checking in.</p>}
             </div>
           </section>
           <section className="panel">
