@@ -5,12 +5,11 @@ import { AuthAside, AuthShellBackgroundIcons } from "../../components/layout";
 
 export interface LoginProps {
   onLogin: (identifier: string, password: string) => Promise<void>;
-  onRegister: () => void;
   onForgot: () => void;
   initialIdentifier?: string;
 }
 
-export function Login({ onLogin, onRegister, onForgot, initialIdentifier }: LoginProps) {
+export function Login({ onLogin, onForgot, initialIdentifier }: LoginProps) {
   const [identifier, setIdentifier] = useState(initialIdentifier || "");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -233,25 +232,8 @@ export function Login({ onLogin, onRegister, onForgot, initialIdentifier }: Logi
               </span>
             </form>
 
-            {/* Divider (NEW TO METAMINDS? from Image 2) */}
-            <div className="auth-modern-divider">
-              <span className="divider-line" />
-              <span className="divider-text">NEW TO METAMINDS?</span>
-              <span className="divider-line" />
-            </div>
-
-            {/* Secondary Action: Apply to join the team (Matching Image 2, CEO button removed) */}
-            <button
-              type="button"
-              className="image2-secondary-btn"
-              onClick={onRegister}
-            >
-              <span>Apply to join the team</span>
-            </button>
-
-            {/* Footnote (Matching Image 2) */}
             <div className="auth-provision-footnote">
-              <span>Access is provisioned only after authorized approval.</span>
+              <span>New employee registration is available by invitation. Contact HR if you need an invitation link.</span>
             </div>
           </div>
         </section>

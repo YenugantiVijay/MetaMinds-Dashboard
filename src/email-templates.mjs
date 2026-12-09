@@ -80,6 +80,24 @@ export function applicationSubmittedEmail({ name, position, employmentType, appU
   };
 }
 
+export function applicationInviteEmail({ name, inviteUrl, expiresAt }) {
+  const safeName = escapeHtml(name);
+  const safeInviteUrl = escapeHtml(inviteUrl);
+  const safeExpiry = escapeHtml(expiresAt);
+  const html = emailLayout({
+    preheader: "You have been invited to continue employee onboarding at MetaMinds.",
+    heading: "You’re invited to continue",
+    content: `<p style="margin:0 0 18px;font-size:15px;line-height:1.7;color:#53647a;">Hello ${safeName}, MetaMinds has invited you to continue the employee onboarding process. This private link is for you and expires on <strong>${safeExpiry}</strong>.</p>
+      <p style="margin:22px 0 0;"><a href="${safeInviteUrl}" style="display:inline-block;padding:12px 20px;border-radius:9px;background:#21845f;color:#fff;text-decoration:none;font-size:14px;font-weight:700;">Continue Registration</a></p>
+      <p style="margin:18px 0 0;font-size:13px;line-height:1.6;color:#718096;">If you were not expecting this invitation, you can ignore this email. The link can only be used once.</p>`,
+  });
+  return {
+    subject: "MetaMinds employee onboarding invitation",
+    text: `Hello ${name}, MetaMinds has invited you to continue employee onboarding. Open this one-time link by ${expiresAt}: ${inviteUrl}\n\nIf you were not expecting it, ignore this email.`,
+    html,
+  };
+}
+
 export function applicationApprovedEmail({ name, employeeId, appUrl }) {
   const safeName = escapeHtml(name);
   const safeEmployeeId = escapeHtml(employeeId);

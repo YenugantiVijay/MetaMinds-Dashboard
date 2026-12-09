@@ -204,6 +204,7 @@ function DocumentUploadBox({
 }
 
 export interface RegisterProps {
+  inviteToken: string;
   onBack: () => void;
   onSubmitted: (submission: {
     reference: string;
@@ -214,7 +215,7 @@ export interface RegisterProps {
   }) => void;
 }
 
-export function Register({ onBack, onSubmitted }: RegisterProps) {
+export function Register({ inviteToken, onBack, onSubmitted }: RegisterProps) {
   const [step, setStep] = useState(1);
   const [form, setForm] = useState({
     firstName: "",
@@ -302,6 +303,7 @@ export function Register({ onBack, onSubmitted }: RegisterProps) {
   const [busy, setBusy] = useState(false);
   const [emailConfigured, setEmailConfigured] = useState<boolean | null>(null);
   const [emailConfigurationMessage, setEmailConfigurationMessage] = useState("");
+  const [invitation, setInvitation] = useState<{ email: string; fullName: string; expiresAt: string } | null>(null);
 
   useEffect(() => {
     api<{ emailConfigured: boolean; emailConfigurationMessage: string }>("/api/health")
@@ -314,6 +316,27 @@ export function Register({ onBack, onSubmitted }: RegisterProps) {
         setError(caught instanceof Error ? caught.message : "Contact verification services could not be checked.");
       });
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<{ email: string; fullName: string; expiresAt: string }>("/api/application-invitations/validate", {
+      method: "POST",
+      body: JSON.stringify({ invitationToken: inviteToken }),
+    }).then((result) => {
+      if (cancelled) return;
+      setInvitation(result);
+      const [firstName = "", ...lastNames] = result.fullName.trim().split(/\s+/);
+      setForm((current) => ({
+        ...current,
+        firstName,
+        lastName: lastNames.join(" "),
+        email: result.email,
+      }));
+    }).catch((caught) => {
+      if (!cancelled) setError(caught instanceof Error ? caught.message : "This invitation could not be verified.");
+    });
+    return () => { cancelled = true; };
+  }, [inviteToken]);
 
   function update(key: keyof typeof form, value: string | boolean) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -350,7 +373,7 @@ export function Register({ onBack, onSubmitted }: RegisterProps) {
         }
         await api("/api/applications/verification/start", {
           method: "POST",
-          body: JSON.stringify({ firstName: form.firstName, lastName: form.lastName }),
+          body: JSON.stringify({ firstName: form.firstName, lastName: form.lastName, invitationToken: inviteToken }),
         });
         setStatusMessage("");
         setStep(2);
@@ -468,9 +491,20 @@ export function Register({ onBack, onSubmitted }: RegisterProps) {
           <div>
             <p className="eyebrow">METAMINDS PVT. LTD. · EMPLOYEE ONBOARDING</p>
             <h1>Employee Application</h1>
-            <p>Provide your contact details, role preferences and application information. Applications are reviewed directly by the CEO.</p>
+            <p>Complete the onboarding application HR invited you to. Applications are reviewed by the CEO.</p>
           </div>
         </div>
+        {invitation ? (
+          <div className="notice notice-success" role="status">
+            <ShieldCheck size={17} />
+            <span>Invitation verified for <strong>{invitation.email}</strong>. This link expires {new Date(invitation.expiresAt).toLocaleString()} and can only be used once.</span>
+          </div>
+        ) : (
+          <div className="notice notice-warning" role={error ? "alert" : "status"}>
+            <ShieldCheck size={17} />
+            <span>{error || "Checking your private registration invitation…"}</span>
+          </div>
+        )}
 
         <div className="step-indicator" role="list" aria-label={`Application progress: step ${step} of 4`}>
           <div className={`step-item ${step === 1 ? "step-active" : "step-complete"}`} role="listitem">
@@ -598,7 +632,7 @@ export function Register({ onBack, onSubmitted }: RegisterProps) {
               {emailConfigured === false && <div className="notice notice-warning full-width"><ShieldCheck size={17} /><span>Email verification is unavailable. {emailConfigurationMessage || "The company administrator must configure SMTP before a code can be sent."}</span></div>}
               <section className={`verification-card ${emailVerified ? "verification-success" : ""}`}>
                 <div className="verification-heading"><span className="verification-icon"><Mail size={19} /></span><span><strong>Email Address Verification</strong><small>We will send a six-character verification code to your inbox.</small></span>{emailVerified && <span className="verification-badge"><Check size={14} /> Verified</span>}</div>
-                <label><span>Personal / Work Email <b>*</b></span><input required maxLength={254} type="email" autoComplete="email" value={form.email} onChange={(event) => { update("email", event.target.value); setEmailVerified(false); setEmailSent(false); setEmailCode(""); }} placeholder="you@example.com" /></label>
+                <label><span>Invited Email <b>*</b></span><input required readOnly maxLength={254} type="email" autoComplete="email" value={form.email} placeholder="Loading invitation…" /></label>
                 <Button type="button" variant="secondary" disabled={busy || emailConfigured === false || !form.email.trim()} onClick={() => void sendOtp()}>{emailSent ? "Resend verification code" : "Send verification code"}</Button>
                 {emailSent && !emailVerified && <div className="otp-entry"><label><span>Email verification code</span><input aria-label="Email verification code" required minLength={6} maxLength={6} autoComplete="one-time-code" value={emailCode} onChange={(event) => setEmailCode(event.target.value.toUpperCase())} placeholder="6-character code" /></label><Button type="button" disabled={busy || emailCode.length !== 6} onClick={() => void verifyOtp()}>Verify email</Button></div>}
               </section>
@@ -797,7 +831,7 @@ export function Register({ onBack, onSubmitted }: RegisterProps) {
                 Back
               </Button>
             )}
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" disabled={busy || !invitation}>
               {busy ? (step === 4 ? "Submitting application…" : "Please wait…") : step < 4 ? "Continue to Next Step" : "Submit Application for CEO Approval"}
               <ArrowUpRight size={16} />
             </Button>

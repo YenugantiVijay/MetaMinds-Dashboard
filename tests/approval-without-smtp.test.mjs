@@ -81,30 +81,42 @@ test("CEO approval assigns an ID and activates a verified application without SM
     assert.ok(ready, "API starts without SMTP configuration.");
     const health = await request("/api/health");
     assert.equal(health.payload.emailConfigured, false);
+    database = new DatabaseSync(join(dataDir, "portal.sqlite"));
+    database.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'ceo', 1)")
+      .run("ceo@example.test", hashPassword("Synthetic CEO test password 5432!"));
     const anonymous = await request("/api/auth/me");
+    const login = await request("/api/auth/login", {
+      method: "POST", csrf: anonymous.payload.csrfToken,
+      body: { identifier: "ceo@example.test", password: "Synthetic CEO test password 5432!" },
+    });
+    assert.equal(login.status, 200);
+    const invitation = await request("/api/application-invitations", {
+      method: "POST", csrf: login.payload.csrfToken,
+      body: { fullName: "Synthetic Email Applicant", email: "email-only@example.test" },
+    });
+    assert.equal(invitation.status, 201);
+    assert.equal(invitation.payload.emailQueued, false);
+    const invitationToken = new URL(invitation.payload.invitationUrl).searchParams.get("invite");
     const started = await request("/api/applications/verification/start", {
       method: "POST",
-      csrf: anonymous.payload.csrfToken,
-      body: { fullName: "Synthetic Email Applicant" },
+      csrf: login.payload.csrfToken,
+      body: { fullName: "Synthetic Email Applicant", invitationToken },
     });
     assert.equal(started.status, 200);
     const emailSend = await request("/api/applications/verification/email/send", {
       method: "POST",
-      csrf: anonymous.payload.csrfToken,
+      csrf: login.payload.csrfToken,
       body: { email: "email-only@example.test" },
     });
     assert.equal(emailSend.status, 503);
     assert.match(emailSend.payload.error, /SMTP setup incomplete/);
     const removedPhoneSend = await request("/api/applications/verification/phone/send", {
       method: "POST",
-      csrf: anonymous.payload.csrfToken,
+      csrf: login.payload.csrfToken,
       body: { mobile: "9000000000" },
     });
     assert.equal(removedPhoneSend.status, 404);
 
-    database = new DatabaseSync(join(dataDir, "portal.sqlite"));
-    database.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'ceo', 1)")
-      .run("ceo@example.test", hashPassword("Synthetic CEO test password 5432!"));
     const insertApplication = database.prepare(`
       INSERT INTO employee_applications(reference, full_name, email, mobile, employment_type, position, department,
         proposed_joining_date, education, privacy_acknowledged_at, password_hash, email_verified_at, phone_verified_at)
@@ -120,13 +132,6 @@ test("CEO approval assigns an ID and activates a verified application without SM
       "Test Engineer", now, hashPassword("Synthetic applicant test password 8643!"), now, now,
     ).lastInsertRowid);
 
-    const publicSession = await request("/api/auth/me");
-    const login = await request("/api/auth/login", {
-      method: "POST",
-      csrf: publicSession.payload.csrfToken,
-      body: { identifier: "ceo@example.test", password: "Synthetic CEO test password 5432!" },
-    });
-    assert.equal(login.status, 200);
     const csrf = login.payload.csrfToken;
 
     const approved = await request(`/api/applications/${approvedApplicationId}/approve`, {

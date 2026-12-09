@@ -19,7 +19,7 @@ import {
   verifyPassword,
   workedMinutes,
 } from "./domain.mjs";
-import { applicationApprovedEmail, applicationOtpEmail, applicationSubmittedEmail } from "./email-templates.mjs";
+import { applicationApprovedEmail, applicationInviteEmail, applicationOtpEmail, applicationSubmittedEmail } from "./email-templates.mjs";
 import { runAttendanceAutomation, ATTENDANCE_TARGET_MINUTES, ATTENDANCE_WARNING_ELAPSED_MINUTES, ATTENDANCE_MAX_ELAPSED_MINUTES } from "./attendance-automation.mjs";
 import { employeeSelfService } from "./hr-self-service.mjs";
 
@@ -841,9 +841,10 @@ function getApplicationVerification(context) {
 
 function startApplicationVerification(body, context, res) {
   rateLimit(context.req, "application-session", 10, 60 * 60 * 1000);
+  const invitation = getValidInvitationByToken(body.invitationToken);
   const firstName = typeof body.firstName === "string" ? body.firstName.trim().slice(0, 60) : "";
   const lastName = typeof body.lastName === "string" ? body.lastName.trim().slice(0, 60) : "";
-  const fullName = (firstName && lastName ? `${firstName} ${lastName}` : body.fullName) || "";
+  const fullName = (firstName && lastName ? `${firstName} ${lastName}` : body.fullName) || invitation.fullName;
   if (fullName.length < 2 || fullName.length > 120) fail(400, "Full legal name must be 2-120 characters.");
   if (context.jar.mm_application) {
     db.prepare("DELETE FROM application_verifications WHERE session_hash = ?").run(hash(context.jar.mm_application));
@@ -851,7 +852,8 @@ function startApplicationVerification(body, context, res) {
   const rawToken = randomBytes(32).toString("base64url");
   const sessionHash = hash(rawToken);
   db.prepare("DELETE FROM application_verifications WHERE created_at < ?").run(new Date(Date.now() - 30 * 60 * 1000).toISOString());
-  db.prepare("INSERT INTO application_verifications(session_hash, full_name) VALUES (?, ?)").run(sessionHash, fullName);
+  db.prepare("INSERT INTO application_verifications(session_hash, full_name, invitation_id) VALUES (?, ?, ?)")
+    .run(sessionHash, fullName, invitation.id);
   setCookies(res, [cookieHeader("mm_application", rawToken, 30 * 60, true)]);
   return { status: 200, body: { ok: true, expiresInMinutes: 30 } };
 }
@@ -862,9 +864,72 @@ function getVerifiedEmail(value) {
   return email;
 }
 
+function getValidInvitationByToken(value) {
+  const token = typeof value === "string" ? value.trim() : "";
+  if (token.length < 40 || token.length > 120) {
+    fail(403, "This registration invitation is invalid, expired, or already used. Contact HR for a new link.");
+  }
+  const invitation = db.prepare(`
+    SELECT id, email, full_name AS fullName, expires_at AS expiresAt
+    FROM application_invitations
+    WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+  `).get(hash(token), timestamp());
+  if (!invitation) fail(403, "This registration invitation is invalid, expired, or already used. Contact HR for a new link.");
+  return invitation;
+}
+
+function getActiveInvitationById(id) {
+  if (!Number.isSafeInteger(id)) {
+    fail(403, "This registration invitation is invalid, expired, or already used. Contact HR for a new link.");
+  }
+  const invitation = db.prepare(`
+    SELECT id, email, full_name AS fullName, expires_at AS expiresAt
+    FROM application_invitations
+    WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+  `).get(id, timestamp());
+  if (!invitation) fail(403, "This registration invitation is invalid, expired, or already used. Contact HR for a new link.");
+  return invitation;
+}
+
+function createApplicationInvitation(body, context) {
+  const user = requireUser(context);
+  requireRole(user, "ceo");
+  rateLimit(context.req, `application-invites:${user.user_id}`, 30, 60 * 60 * 1000);
+  const fullName = requiredString(body.fullName, "Candidate name", 120, 2);
+  const email = getVerifiedEmail(body.email);
+  const rawToken = randomBytes(32).toString("base64url");
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const inviteUrl = `${appUrl.origin}/?invite=${encodeURIComponent(rawToken)}`;
+  const expiryLabel = new Intl.DateTimeFormat("en", {
+    dateStyle: "medium", timeStyle: "short", timeZone: process.env.COMPANY_TIMEZONE || "Asia/Kolkata",
+  }).format(new Date(expiresAt));
+  const emailContent = applicationInviteEmail({ name: fullName, inviteUrl, expiresAt: expiryLabel });
+  const created = withTransaction(() => {
+    const existing = db.prepare(`
+      SELECT 1 FROM users WHERE email = ? COLLATE NOCASE
+      UNION ALL SELECT 1 FROM employee_applications WHERE email = ? COLLATE NOCASE AND status = 'pending'
+      UNION ALL SELECT 1 FROM application_invitations
+        WHERE email = ? COLLATE NOCASE AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+      LIMIT 1
+    `).get(email, email, email, timestamp());
+    if (existing) fail(409, "An account, pending application, or active invitation already exists for this email.");
+    const result = db.prepare(`
+      INSERT INTO application_invitations(email, full_name, token_hash, invited_by, expires_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(email, fullName, hash(rawToken), user.user_id, expiresAt);
+    const emailQueued = queueEmail(email, emailContent.subject, emailContent.text, emailContent.html);
+    audit(user.user_id, "application.invitation_created", "application_invitation", Number(result.lastInsertRowid));
+    return { id: Number(result.lastInsertRowid), email, fullName, expiresAt, emailQueued, invitationUrl: inviteUrl };
+  });
+  if (created.emailQueued) void drainOutbox();
+  return { status: 201, body: created };
+}
+
 async function sendApplicationOtp(body, context) {
   const { sessionHash, verification } = getApplicationVerification(context);
+  const invitation = getActiveInvitationById(verification.invitation_id);
   const contact = getVerifiedEmail(body.email);
+  if (contact !== invitation.email.toLowerCase()) fail(403, "Use the email address HR invited to continue registration.");
   const mailConfiguration = smtpConfiguration();
   if (!mailConfiguration.configured) {
     fail(503, mailConfiguration.message);
@@ -902,6 +967,8 @@ function verifyApplicationOtp(body, context) {
   if (!/^[A-HJ-NP-Z2-9]{6}$/.test(code)) fail(400, "Enter the six-character code from your message.");
   return withTransaction(() => {
     const { sessionHash, verification } = getApplicationVerification(context);
+    const invitation = getActiveInvitationById(verification.invitation_id);
+    if (verification.email !== invitation.email.toLowerCase()) fail(403, "Use the email address HR invited to continue registration.");
     if (verification.email_verified_at) return { status: 200, body: { ok: true, verified: true } };
     if (!verification.email_code_hash || !verification.email_expires_at || Date.parse(verification.email_expires_at) <= Date.now()) {
       fail(400, "This verification code is missing or expired. Request a new code.");
@@ -920,8 +987,10 @@ function verifyApplicationOtp(body, context) {
 
 function createApplication(body, context) {
   const { sessionHash, verification } = getApplicationVerification(context);
+  const invitation = getActiveInvitationById(verification.invitation_id);
   if (!verification.email || !verification.email_verified_at) fail(400, "Verify your email address before submitting the application.");
   const email = verification.email;
+  if (email.toLowerCase() !== invitation.email.toLowerCase()) fail(403, "Use the email address HR invited to continue registration.");
   const firstName = typeof body.firstName === "string" ? body.firstName.trim().slice(0, 60) : "";
   const lastName = typeof body.lastName === "string" ? body.lastName.trim().slice(0, 60) : "";
   const fullName = (firstName && lastName ? `${firstName} ${lastName}` : verification.full_name) || "Applicant";
@@ -997,6 +1066,11 @@ function createApplication(body, context) {
       LIMIT 1
     `).get(email, email);
     if (alreadyApplied) fail(409, "An active account or pending application already exists for this email address.");
+    const invitationUsed = db.prepare(`
+      UPDATE application_invitations SET used_at = ?
+      WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+    `).run(timestamp(), invitation.id, timestamp());
+    if (invitationUsed.changes !== 1) fail(403, "This registration invitation is no longer available. Contact HR for a new link.");
     // Application references are opaque bearer tokens, not predictable employee IDs.
     // Employee IDs are allocated separately during CEO approval.
     const reference = `MM-APP-${randomBytes(16).toString("hex").toUpperCase()}`;
@@ -1004,9 +1078,9 @@ function createApplication(body, context) {
       INSERT INTO employee_applications(
         reference, full_name, first_name, last_name, email, mobile, phone, employment_type,
         position, department, proposed_joining_date, education, discussed_salary,
-        privacy_acknowledged_at, password_hash, email_verified_at, phone_verified_at, photo_url
+        privacy_acknowledged_at, password_hash, email_verified_at, phone_verified_at, photo_url, invitation_id
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       reference,
       fullName,
@@ -1026,6 +1100,7 @@ function createApplication(body, context) {
       verification.email_verified_at,
       null,
       photoUrl,
+      invitation.id,
     );
     const applicationId = Number(result.lastInsertRowid);
     const insertDoc = db.prepare(`
@@ -1284,6 +1359,41 @@ async function route(req, res, context, body, url) {
   }
   if (method === "GET" && path === "/api/auth/me") {
     return { status: 200, body: { user: safeUser(context.user), csrfToken: context.csrf } };
+  }
+  if (method === "POST" && path === "/api/application-invitations/validate") {
+    rateLimit(req, "application-invitation-validation", 30, 15 * 60 * 1000);
+    const invitation = getValidInvitationByToken(body.invitationToken);
+    return { status: 200, body: invitation };
+  }
+  if (method === "GET" && path === "/api/application-invitations") {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const now = timestamp();
+    const rows = db.prepare(`
+      SELECT id, email, full_name AS fullName, expires_at AS expiresAt,
+             created_at AS createdAt, used_at AS usedAt, revoked_at AS revokedAt
+      FROM application_invitations
+      ORDER BY id DESC LIMIT 100
+    `).all();
+    return { status: 200, body: rows.map((row) => ({
+      ...row,
+      status: row.revokedAt ? "revoked" : row.usedAt ? "used" : row.expiresAt <= now ? "expired" : "active",
+    })) };
+  }
+  if (method === "POST" && path === "/api/application-invitations") {
+    return createApplicationInvitation(body, context);
+  }
+  const invitationRevokeMatch = path.match(/^\/api\/application-invitations\/(\d+)\/revoke$/);
+  if (method === "POST" && invitationRevokeMatch) {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const result = db.prepare(`
+      UPDATE application_invitations SET revoked_at = ?
+      WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL
+    `).run(timestamp(), Number(invitationRevokeMatch[1]));
+    if (result.changes !== 1) fail(409, "This invitation is already used, expired, or revoked.");
+    audit(user.user_id, "application.invitation_revoked", "application_invitation", Number(invitationRevokeMatch[1]));
+    return { status: 200, body: { ok: true } };
   }
   if (method === "POST" && path === "/api/auth/login") {
     const identifier = requiredString(body.identifier, "Email or employee ID", 254).toLowerCase();

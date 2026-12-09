@@ -10,9 +10,9 @@ PHP 8.3 and Node.js 26 were present, but Composer, MySQL, and a PHP SQLite drive
 
 - Responsive employee portal with CEO, Team Lead, employee, and intern-facing navigation; employment category is stored separately from account role. The supplied MetaMinds Pvt. Ltd. logo and correct company name appear across the portal's public and signed-in brand surfaces.
 - Server-side authentication with scrypt password hashes, expiring HttpOnly session cookies, CSRF tokens, login throttling, logout, account activation, and one-time password-reset links.
-- Public employee/intern application flow with email-only verification using a six-character alphanumeric OTP, password setup, server validation, duplicate checks, and privacy acknowledgement. Phone numbers are not collected. Passwords are stored as hashes, but applicants cannot sign in before CEO approval.
+- Invitation-only employee/intern application flow. The CEO creates a candidate invitation after an interview; candidates need the one-time, seven-day link and must verify its invited email before submitting. Public visitors can sign in but cannot start registration.
 - CEO-only application review. Employee records and IDs are created transactionally after approval; an approved applicant can then sign in using the password created during application. Approval and employee ID assignment do not depend on SMTP. If SMTP is unavailable, the decision can still be recorded and the assigned ID is available to the CEO, but email updates are not sent. Applicant access roles cannot be set in the public form.
-- Applicants receive an opaque, high-entropy `MM-APP-...` reference for status checks. A separate collision-checked employee ID in the `MM-YYYY-NNNN` format is assigned only after CEO approval. Application receipt and approval messages use branded HTML and plain-text SMTP templates.
+- Applicants receive an opaque, high-entropy `MM-APP-...` reference for status checks. A separate collision-checked employee ID in the `MM-YYYY-NNNN` format is assigned only after CEO approval. Invitation, application receipt, and approval messages use branded HTML and plain-text SMTP templates.
 - Sign-in accepts a work email or an assigned employee ID (`MM-YYYY-NNNN`). Application references are not sign-in credentials. Password-reset links are sent to the approved account's work email and require configured email delivery.
 - Private SQLite database and versioned SQL migrations. Activation/reset email bodies are encrypted in the outbox; SMTP delivery is attempted only when configured and delivery state is tracked.
 - Employee directory, CEO-controlled team and Team Lead assignment, server-timestamped check-in/check-out, attendance history, hourly attendance reminders, absence-warning exceptions, and leave request/approval records.
@@ -28,9 +28,9 @@ PHP 8.3 and Node.js 26 were present, but Composer, MySQL, and a PHP SQLite drive
 
 This build covers the main onboarding and basic people workflows; it does **not** satisfy every acceptance criterion in the supplied brief. In particular:
 
-- The existing PHP registration workflow was unreachable, so integration with its database and login system remains unverified.
+- Candidate invitations currently use the CEO account because the portal does not yet have a separate HR role. The company website's Employees navigation must link to the hosted portal login URL.
 - Storage is local SQLite via Node's `node:sqlite` module. It is suitable for a single-instance development setup, not a multi-instance HR production deployment. A reviewed MySQL adapter and a data migration plan are still required.
-- Public registration no longer accepts education certificates or PAN/Aadhaar uploads, and the CEO applications API no longer returns legacy document fields. Documents stored by older versions may still exist in existing SQLite databases; they are not automatically deleted by this change. Review retention/legal requirements, then perform an authorized secure deletion and backup-retention cleanup before production. Any future document collection must use approved private storage, access controls, audit trails, retention/deletion controls, and a reviewed legal basis. Private document downloads, emergency contacts, and referral records are not implemented.
+- Invited candidates upload required 10th, Intermediate, highest education, PAN and Aadhaar documents. They are encrypted in the private local SQLite database and only the CEO can inspect them. Define a retention and deletion policy, and complete an independent privacy/security review before using real identity documents in production.
 - Paid leave requests and balances remain blocked until `ANNUAL_PAID_LEAVE_DAYS` is configured from an approved company policy. Unpaid leave requests can still use the approval workflow. The annual entitlement is never guessed or silently defaulted.
 - Permission requests/reviews for an absence exception and configurable weekly-off calendars are not yet available in the UI. Attendance correction requests now require an authorized manager review. Sunday is currently treated as the weekly off.
 - Payroll API reads, generation, and disbursement are explicitly blocked with HTTP 503 until company-approved salary structures, payable-day rules, statutory deductions, tax treatment, and effective dates are configured. Employee onboarding does not fabricate salary components from the discussed salary field.
@@ -55,6 +55,8 @@ npm run dev
 ```
 
 The setup command asks for the first CEO/MD email and accepts the password without echoing it. It refuses to create a second CEO. The project has no demo-account seeder or demo sign-in shortcut. The development frontend is at `http://localhost:5173`.
+
+To invite a candidate, sign in with the CEO account, open **Applications**, select **Invite candidate**, enter the interviewed candidate's name and email, and create the invitation. If SMTP is configured, the portal queues an email; otherwise copy the displayed one-time link and send it yourself. The candidate uses that link to register. You can revoke an unused link from the invitations list.
 
 To run the API and production frontend after building:
 

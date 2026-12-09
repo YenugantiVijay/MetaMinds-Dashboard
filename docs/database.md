@@ -33,7 +33,7 @@ erDiagram
     PAYROLL_ITEMS ||--o| PAYSLIPS : publishes
 ```
 
-The diagram includes schema prepared for workflow stages that are not yet exposed by the application. `application_documents` contains private-storage metadata only; the public registration form does not accept documents. Payroll tables do not mean payroll is enabled.
+Candidate registration is invitation-only. `application_invitations` stores token hashes, invited emails, expiry and use/revocation state; verification sessions and applications reference the invitation that authorized them. Candidate documents are encrypted before they are stored in `application_documents`. Payroll tables do not mean payroll is enabled.
 
 ## Tables in the initial schema
 

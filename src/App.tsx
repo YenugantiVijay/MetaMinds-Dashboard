@@ -39,7 +39,10 @@ import { AuditPage } from "./features/audit";
 export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [section, setSection] = useState<Section>("overview");
-  const [publicPage, setPublicPage] = useState<"login" | "register">("login");
+  const [candidateInviteToken, setCandidateInviteToken] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("invite") || window.sessionStorage.getItem("metaminds-candidate-invite") || "";
+  });
   const [submission, setSubmission] = useState<{
     reference: string;
     email: string;
@@ -68,6 +71,24 @@ export function App() {
     () => new URLSearchParams(window.location.search).get("reset") || "",
     [],
   );
+
+  useEffect(() => {
+    if (!candidateInviteToken) return;
+    window.sessionStorage.setItem("metaminds-candidate-invite", candidateInviteToken);
+    const cleanUrl = new URL(window.location.href);
+    if (cleanUrl.searchParams.has("invite")) {
+      cleanUrl.searchParams.delete("invite");
+      window.history.replaceState({}, "", `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+    }
+  }, [candidateInviteToken]);
+
+  function clearCandidateInvite() {
+    window.sessionStorage.removeItem("metaminds-candidate-invite");
+    setCandidateInviteToken("");
+    const cleanUrl = new URL(window.location.href);
+    cleanUrl.searchParams.delete("invite");
+    window.history.replaceState({}, "", `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+  }
 
   const toastTimerRef = useRef<number | null>(null);
 
@@ -111,7 +132,6 @@ export function App() {
     try {
       await api("/api/auth/logout", { method: "POST", body: JSON.stringify({}) });
       setUser(null);
-      setPublicPage("login");
       const session = await api<{ csrfToken: string }>("/api/auth/me");
       if (!session.csrfToken) {
         throw new Error(
@@ -164,22 +184,31 @@ export function App() {
             setPrefilledIdentifier(submission.email);
           }
           setSubmission(null);
-          setPublicPage("login");
         }}
       />
     );
   }
 
+  if (candidateInviteToken && !submission) {
+    return <Register
+      inviteToken={candidateInviteToken}
+      onBack={clearCandidateInvite}
+      onSubmitted={(sub) => {
+        void api("/api/auth/logout", { method: "POST", body: JSON.stringify({}) }).catch(() => undefined);
+        setUser(null);
+        clearCandidateInvite();
+        setSubmission(sub);
+      }}
+    />;
+  }
+
   if (!user) {
-    return publicPage === "register" ? (
-      <Register onBack={() => setPublicPage("login")} onSubmitted={(sub) => setSubmission(sub)} />
-    ) : resetMode ? (
+    return resetMode ? (
       <PasswordReset onDone={() => setResetMode(false)} onBack={() => setResetMode(false)} />
     ) : (
       <>
         <Login
           onLogin={login}
-          onRegister={() => setPublicPage("register")}
           onForgot={() => setResetMode(true)}
           initialIdentifier={prefilledIdentifier}
         />

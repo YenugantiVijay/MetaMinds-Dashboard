@@ -678,20 +678,35 @@ test("Scenario 13 — Calendar highlights company-local today and restores it af
 
 test("Scenario 14 — 4-step registration collects 7 required encrypted documents and CEO can inspect & approve", async () => {
   await page.locator(".sidebar-logout").click();
-  await page.getByRole("button", { name: /Apply to join the team/i }).click();
+  await page.locator("#login-identifier").click();
+  await page.locator("#login-identifier").fill("ceo@metaminds.local");
+  await page.locator("#login-password").click();
+  await page.locator("#login-password").fill("Admin@SecurePassword123!");
+  await page.locator("button[type='submit']").click();
+  await page.locator(".side-nav button:has-text('Applications')").first().click();
+  await page.getByRole("button", { name: /Invite candidate/i }).click();
+  await page.getByLabel("Candidate name").fill("Priya Nair");
+  await page.getByLabel("Candidate email").fill("priya.nair@example.test");
+  await page.getByRole("button", { name: "Create invitation" }).click();
+  const inviteInput = page.getByLabel("Candidate invitation link");
+  await inviteInput.waitFor({ state: "visible" });
+  const invitationUrl = await inviteInput.inputValue();
+  assert.match(invitationUrl, /[?&]invite=/);
+  await page.goto(invitationUrl);
   await page.getByRole("heading", { name: "Employee Application", exact: true }).waitFor({ state: "visible" });
+  await page.locator(".notice-success").waitFor({ state: "visible" });
 
-  await page.getByLabel(/Legal First Name/i).fill("Priya");
-  await page.getByLabel(/Legal Last Name/i).fill("Nair");
+  assert.equal(await page.getByLabel(/Legal First Name/i).inputValue(), "Priya");
+  assert.equal(await page.getByLabel(/Legal Last Name/i).inputValue(), "Nair");
   await page.getByLabel(/Contact Phone/i).fill("+91 98765 12345");
   await page.getByRole("button", { name: /Continue to Next Step/i }).click();
 
-  await page.getByLabel(/Personal \/ Work Email/i).fill("priya.nair@example.test");
+  assert.equal(await page.getByLabel(/Invited Email/i).inputValue(), "priya.nair@example.test");
   await page.getByRole("button", { name: "Send verification code" }).click();
   await page.getByLabel("Email verification code").waitFor({ state: "visible" });
   let otp = "";
   for (let i = 0; i < 40; i += 1) {
-    const match = (smtpMessages.at(-1) || "").match(/font-size:34px[^>]*>([A-HJ-NP-Z2-9]{6})<\/div>/);
+    const match = [...smtpMessages].reverse().map((message) => message.match(/font-size:34px[^>]*>([A-HJ-NP-Z2-9]{6})<\/div>/)).find(Boolean);
     if (match) { otp = match[1]; break; }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }

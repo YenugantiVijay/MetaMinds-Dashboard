@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import {
   ArrowUpRight,
   Check,
@@ -10,6 +10,7 @@ import {
   IdCard,
   ShieldCheck,
   Sparkles,
+  UserPlus,
   X,
   ZoomIn,
 } from "lucide-react";
@@ -67,6 +68,14 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   const [loadingDocType, setLoadingDocType] = useState<ApplicationDocumentType | null>(null);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const [invitations, setInvitations] = useState<Array<{
+    id: number; email: string; fullName: string; expiresAt: string; status: string;
+  }>>([]);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteName, setInviteName] = useState("");
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [createdInvite, setCreatedInvite] = useState<{ invitationUrl: string; emailQueued: boolean } | null>(null);
 
   const closeInspector = useCallback(() => {
     setInspectingDoc((current) => {
@@ -78,6 +87,17 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   useEffect(() => () => {
     if (inspectingDoc?.isBlob) URL.revokeObjectURL(inspectingDoc.previewUrl);
   }, [inspectingDoc]);
+
+  const loadInvitations = useCallback(async () => {
+    try {
+      const data = await api<typeof invitations>("/api/application-invitations");
+      setInvitations(data);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not load candidate invitations.", "error");
+    }
+  }, [notify]);
+
+  useEffect(() => { void loadInvitations(); }, [loadInvitations]);
 
   useEffect(() => {
     let cancelled = false;
@@ -164,6 +184,47 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
     }
   }
 
+  async function submitInvitation(event: FormEvent) {
+    event.preventDefault();
+    setInviteBusy(true);
+    setCreatedInvite(null);
+    try {
+      const result = await api<{ invitationUrl: string; emailQueued: boolean }>("/api/application-invitations", {
+        method: "POST",
+        body: JSON.stringify({ fullName: inviteName, email: inviteEmail }),
+      });
+      setCreatedInvite(result);
+      setInviteName("");
+      setInviteEmail("");
+      notify(result.emailQueued ? "Invitation created and email queued." : "Invitation created. Copy and send the link to the candidate.");
+      await loadInvitations();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Unable to create the candidate invitation.", "error");
+    } finally {
+      setInviteBusy(false);
+    }
+  }
+
+  async function copyCandidateInvite() {
+    if (!createdInvite) return;
+    try {
+      await navigator.clipboard.writeText(createdInvite.invitationUrl);
+      notify("One-time registration invitation link copied.");
+    } catch {
+      notify("Clipboard access was blocked. Select and copy the invitation link manually.", "error");
+    }
+  }
+
+  async function revokeInvitation(id: number) {
+    try {
+      await api(`/api/application-invitations/${id}/revoke`, { method: "POST", body: JSON.stringify({}) });
+      notify("Candidate invitation revoked.");
+      await loadInvitations();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Unable to revoke this invitation.", "error");
+    }
+  }
+
   async function viewDocument(docType: ApplicationDocumentType, title: string) {
     if (!selected) return;
     setLoadingDocType(docType);
@@ -197,13 +258,43 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
     <div className="page-content">
       <PageHeader
         title="Employee Applications"
-        subtitle="Review onboarding submissions and approve employee credentials. Identity documents are not collected in the public application."
+        subtitle="Invite interviewed candidates, then review their completed onboarding applications."
         action={
-          <span className="count-chip">
-            {filteredRows.length} {filter}
-          </span>
+          <Button onClick={() => { setInviteOpen((open) => !open); setCreatedInvite(null); }}>
+            <UserPlus size={16} /> Invite candidate
+          </Button>
         }
       />
+      {inviteOpen && (
+        <section className="panel">
+          <div className="panel-heading">
+            <div><h2>Invite an interviewed candidate</h2><p>The private link expires in 7 days and can be used once.</p></div>
+            <span className="count-chip">{filteredRows.length} {filter}</span>
+          </div>
+          <form className="form-grid" onSubmit={(event) => void submitInvitation(event)}>
+            <label><span>Candidate name</span><input required minLength={2} maxLength={120} value={inviteName} onChange={(event) => setInviteName(event.target.value)} placeholder="Candidate's legal name" /></label>
+            <label><span>Candidate email</span><input required type="email" maxLength={254} value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="candidate@example.com" /></label>
+            <div className="full-width form-actions">
+              <Button type="submit" disabled={inviteBusy}>{inviteBusy ? "Creating invitation…" : "Create invitation"}</Button>
+            </div>
+          </form>
+          {createdInvite && (
+            <div className="notice notice-success invite-link-result">
+              <ShieldCheck size={17} />
+              <div><strong>{createdInvite.emailQueued ? "Email queued for delivery." : "Email is not configured; send this link yourself."}</strong>
+                <input aria-label="Candidate invitation link" readOnly value={createdInvite.invitationUrl} />
+                <Button type="button" variant="secondary" onClick={() => void copyCandidateInvite()}><Copy size={15} /> Copy invitation link</Button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+      <section className="panel table-panel">
+        <div className="panel-heading"><div><h2>Candidate invitations</h2><p>Active links can be revoked before they are used.</p></div><span className="count-chip">{invitations.filter((row) => row.status === "active").length} active</span></div>
+        {invitations.length ? <div className="table-scroll"><table><thead><tr><th>Candidate</th><th>Email</th><th>Expires</th><th>Status</th><th /></tr></thead><tbody>
+          {invitations.map((row) => <tr key={row.id}><td>{row.fullName}</td><td>{row.email}</td><td>{formatDate(row.expiresAt)}</td><td><StatusPill status={row.status} /></td><td>{row.status === "active" && <button className="inline-link" onClick={() => void revokeInvitation(row.id)}>Revoke</button>}</td></tr>)}
+        </tbody></table></div> : <EmptyState title="No candidate invitations yet" detail="After an interview, use Invite candidate to send a private registration link." icon={<UserPlus size={22} />} />}
+      </section>
       <div className="filter-bar">
         <div className="segmented">
           {["pending", "approved", "rejected"].map((status) => (

@@ -120,8 +120,7 @@ async function startMockSmtp() {
 }
 
 function latestEmailOtp() {
-  const message = smtpMessages.at(-1) ?? "";
-  const match = message.match(/font-size:34px[^>]*>([A-HJ-NP-Z2-9]{6})<\/div>/);
+  const match = [...smtpMessages].reverse().map((message) => message.match(/font-size:34px[^>]*>([A-HJ-NP-Z2-9]{6})<\/div>/)).find(Boolean);
   assert.ok(match, "Expected the latest email to contain a six-character verification code.");
   return match[1];
 }
@@ -155,12 +154,26 @@ function buildSyntheticDocuments() {
   };
 }
 
+async function createCandidateInvitation(name, email) {
+  const response = await request("/api/application-invitations", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { fullName: name, email },
+  });
+  assert.equal(response.status, 201, JSON.stringify(response.payload));
+  const token = new URL(response.payload.invitationUrl).searchParams.get("invite");
+  assert.ok(token, "Expected the newly created invitation URL to contain its token.");
+  return { ...response.payload, token };
+}
+
 async function submitVerifiedApplication({ jar, csrf, name, email, employmentType, position, extraFields = {}, omitFields = [] }) {
+  const invitation = await createCandidateInvitation(name, email);
   const started = await request("/api/applications/verification/start", {
     jar,
     csrf,
     method: "POST",
-    body: { fullName: name },
+    body: { fullName: name, invitationToken: invitation.token },
   });
   assert.equal(started.status, 200, JSON.stringify(started.payload));
   const removedPhoneVerification = await request("/api/applications/verification/phone/send", {
@@ -267,7 +280,7 @@ before(async () => {
     .run("test@example.test", "Synthetic migration test", "encrypted-payload");
   adminDb.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'ceo', 1)")
     .run("ceo@example.test", hashPassword("Test-only CEO password 9876!"));
-  assert.deepEqual(adminDb.prepare("SELECT version FROM schema_migrations ORDER BY version").all().map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+  assert.deepEqual(adminDb.prepare("SELECT version FROM schema_migrations ORDER BY version").all().map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
   assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("preserved@example.test").status, "pending");
   assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("test@example.test").status, "sending");
 });
@@ -307,6 +320,59 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   assert.ok(Array.isArray(ceoDashboard.payload.attendanceReport));
   assert.ok(ceoDashboard.payload.attendanceReport.length > 250 && ceoDashboard.payload.attendanceReport.length <= 320);
   assert.equal(login.payload.user.photoUrl, null);
+
+  const publicInviteList = await request("/api/application-invitations");
+  assert.equal(publicInviteList.status, 401);
+  const publicJar = {};
+  const publicSession = await request("/api/auth/me", { jar: publicJar });
+  const publicCsrf = publicSession.payload.csrfToken;
+  const publicRegistration = await request("/api/applications/verification/start", {
+    jar: publicJar, csrf: publicCsrf, method: "POST", body: { fullName: "Uninvited Person" },
+  });
+  assert.equal(publicRegistration.status, 403);
+
+  const invite = await createCandidateInvitation("Invited Candidate", "invited@example.test");
+  const inviteHash = adminDb.prepare("SELECT token_hash FROM application_invitations WHERE id = ?").get(invite.id).token_hash;
+  assert.notEqual(inviteHash, invite.token, "Invitation tokens must only be stored as hashes.");
+  const inviteValidation = await request("/api/application-invitations/validate", {
+    jar: publicJar, csrf: publicCsrf, method: "POST", body: { invitationToken: invite.token },
+  });
+  assert.equal(inviteValidation.status, 200);
+  assert.equal(inviteValidation.payload.email, "invited@example.test");
+  assert.equal(inviteValidation.payload.fullName, "Invited Candidate");
+  const inviteStart = await request("/api/applications/verification/start", {
+    jar: publicJar, csrf: publicCsrf, method: "POST",
+    body: { fullName: "Invited Candidate", invitationToken: invite.token },
+  });
+  assert.equal(inviteStart.status, 200);
+  const wrongInviteEmail = await request("/api/applications/verification/email/send", {
+    jar: publicJar, csrf: publicCsrf, method: "POST", body: { email: "someone-else@example.test" },
+  });
+  assert.equal(wrongInviteEmail.status, 403);
+  const invitationRows = await request("/api/application-invitations", { jar: adminJar });
+  assert.equal(invitationRows.status, 200);
+  assert.equal(JSON.stringify(invitationRows.payload).includes(invite.token), false);
+  const duplicateInvite = await request("/api/application-invitations", {
+    jar: adminJar, csrf: adminCsrf, method: "POST",
+    body: { fullName: "Another Name", email: "invited@example.test" },
+  });
+  assert.equal(duplicateInvite.status, 409);
+  const cancelledInvite = await createCandidateInvitation("Cancelled Candidate", "cancelled@example.test");
+  const revokeInvite = await request(`/api/application-invitations/${cancelledInvite.id}/revoke`, {
+    jar: adminJar, csrf: adminCsrf, method: "POST", body: {},
+  });
+  assert.equal(revokeInvite.status, 200);
+  const revokedInviteValidation = await request("/api/application-invitations/validate", {
+    jar: publicJar, csrf: publicCsrf, method: "POST", body: { invitationToken: cancelledInvite.token },
+  });
+  assert.equal(revokedInviteValidation.status, 403);
+  const expiredInvite = await createCandidateInvitation("Expired Candidate", "expired@example.test");
+  adminDb.prepare("UPDATE application_invitations SET expires_at = ? WHERE id = ?")
+    .run(new Date(Date.now() - 1000).toISOString(), expiredInvite.id);
+  const expiredInviteValidation = await request("/api/application-invitations/validate", {
+    jar: publicJar, csrf: publicCsrf, method: "POST", body: { invitationToken: expiredInvite.token },
+  });
+  assert.equal(expiredInviteValidation.status, 403);
 
   const leaveType = await request("/api/leave-types", {
     jar: adminJar,
@@ -412,8 +478,8 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   assert.equal(requiresNewSource.status, 400);
 
 
-  const publicSession = await request("/api/auth/me", { jar: employeeJar });
-  employeeCsrf = publicSession.payload.csrfToken;
+  const employeeSessionCheck = await request("/api/auth/me", { jar: employeeJar });
+  employeeCsrf = employeeSessionCheck.payload.csrfToken;
   const unverifiedApplication = await request("/api/applications", {
     jar: employeeJar, csrf: employeeCsrf, method: "POST",
     body: { employmentType: "employee", position: "QA analyst", proposedJoiningDate: "2026-11-01", privacyAcknowledged: true, password: "Synthetic strong password 4321!" },
@@ -473,17 +539,13 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   assert.ok(confirmationMessage.html.includes("Awaiting CEO Review"));
   assert.equal(adminDb.prepare("SELECT id FROM users WHERE email = ?").get("applicant@example.test"), undefined);
 
-  const duplicateSession = await request("/api/applications/verification/start", {
+  const publicDuplicateSession = await request("/api/applications/verification/start", {
     jar: employeeJar,
     csrf: employeeCsrf,
     method: "POST",
     body: { fullName: "Synthetic Duplicate" },
   });
-  assert.equal(duplicateSession.status, 200);
-  const duplicateEmail = await request("/api/applications/verification/email/send", {
-    jar: employeeJar, csrf: employeeCsrf, method: "POST", body: { email: "applicant@example.test" },
-  });
-  assert.equal(duplicateEmail.status, 409);
+  assert.equal(publicDuplicateSession.status, 403);
 
   const forbidden = await request("/api/applications", { jar: employeeJar });
   assert.equal(forbidden.status, 401);
