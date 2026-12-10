@@ -14,7 +14,6 @@ import {
   Settings,
   ShieldCheck,
   Users,
-  UserRound,
   X,
 } from "lucide-react";
 import type { Section, User } from "../../types";
@@ -56,7 +55,6 @@ export function Sidebar({
       icon: <Users size={20} />,
       roles: ["ceo", "hr", "team_lead", "employee"],
     },
-    { id: "profile", label: "My Profile", icon: <UserRound size={20} />, roles: ["ceo", "hr", "employee", "team_lead"] },
     { id: "attendance", label: "Attendance", icon: <Clock3 size={20} />, roles: ["ceo", "hr", "team_lead", "employee"] },
     { id: "leave", label: "Leave & Calendar", icon: <CalendarDays size={20} />, roles: ["ceo", "team_lead", "employee"] },
     { id: "payroll", label: "Payroll", icon: <FileText size={20} />, roles: ["ceo"] },

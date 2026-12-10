@@ -21,28 +21,39 @@ export interface PlannedAbsencesBoardProps {
   onNavigate: (section: Section) => void;
 }
 
+type HolidayRow = {
+  id: number;
+  holidayDate: string;
+  name: string;
+  kind?: string;
+};
+
 function addDays(iso: string, offset: number): string {
   const [y, m, d] = iso.split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + offset));
   return dt.toISOString().slice(0, 10);
 }
 
-function isOffDay(iso: string): boolean {
+function isOffDay(iso: string, holidayMap: Map<string, string>): { isOff: boolean; holidayName: string | null } {
+  const holidayName = holidayMap.get(iso) ?? null;
+  if (holidayName) return { isOff: true, holidayName };
   const [y, m, d] = iso.split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
   const day = dt.getUTCDay();
-  if (day === 0) return true;
-  if (day === 6 && d >= 8 && d <= 14) return true;
-  return false;
+  if (day === 0) return { isOff: true, holidayName: "Sunday" };
+  if (day === 6 && d >= 8 && d <= 14) return { isOff: true, holidayName: "Second Saturday" };
+  return { isOff: false, holidayName: null };
 }
 
-function formatDayMeta(iso: string) {
+function formatDayMeta(iso: string, holidayMap: Map<string, string>) {
   const [y, m, d] = iso.split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
+  const { isOff, holidayName } = isOffDay(iso, holidayMap);
   return {
     weekday: dt.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" }),
     dayNum: d,
-    isOff: isOffDay(iso),
+    isOff,
+    holidayName,
   };
 }
 
@@ -68,30 +79,38 @@ function leaveTone(leave: Leave): { cls: string; kind: "sick" | "vacation" | "pa
 
 export function PlannedAbsencesBoard({ people, today, onNavigate }: PlannedAbsencesBoardProps) {
   const [leaves, setLeaves] = useState<Leave[]>([]);
+  const [holidays, setHolidays] = useState<HolidayRow[]>([]);
   const [statusFilter, setStatusFilter] = useState<"all" | "approved" | "pending">("all");
-  const [windowOffset, setWindowOffset] = useState(-6);
+  const [windowOffset, setWindowOffset] = useState(-5);
 
   useEffect(() => {
     let active = true;
-    api<Leave[]>("/api/leave")
-      .then((rows) => {
-        if (active) setLeaves(rows);
-      })
-      .catch(() => {
-        if (active) setLeaves([]);
-      });
+    Promise.all([
+      api<Leave[]>("/api/leave").catch(() => []),
+      api<HolidayRow[]>("/api/company-holidays").catch(() => []),
+    ]).then(([leaveRows, holidayRows]) => {
+      if (!active) return;
+      setLeaves(leaveRows);
+      setHolidays(holidayRows);
+    });
     return () => {
       active = false;
     };
   }, []);
 
+  const holidayMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const h of holidays) map.set(h.holidayDate, h.name);
+    return map;
+  }, [holidays]);
+
   const windowStart = useMemo(() => addDays(today, windowOffset), [today, windowOffset]);
   const days = useMemo(() => {
-    return Array.from({ length: 16 }, (_, idx) => {
+    return Array.from({ length: 14 }, (_, idx) => {
       const date = addDays(windowStart, idx);
-      return { date, ...formatDayMeta(date) };
+      return { date, ...formatDayMeta(date, holidayMap) };
     });
-  }, [windowStart]);
+  }, [holidayMap, windowStart]);
 
   const windowEnd = days[days.length - 1]?.date ?? today;
 
@@ -158,6 +177,7 @@ export function PlannedAbsencesBoard({ people, today, onNavigate }: PlannedAbsen
               <div
                 key={day.date}
                 className={`pa-day-head ${isToday ? "is-today" : ""} ${day.isOff ? "is-off" : ""}`}
+                title={day.holidayName || undefined}
               >
                 <span>{day.weekday}</span>
                 <strong>{day.dayNum}</strong>
@@ -182,6 +202,7 @@ export function PlannedAbsencesBoard({ people, today, onNavigate }: PlannedAbsen
                     <div
                       key={`${person.id}-${day.date}`}
                       className={`pa-cell ${day.isOff ? "is-off" : ""}`}
+                      title={day.holidayName || undefined}
                     >
                       {isToday && <span className="pa-today-dash" aria-hidden="true" />}
                     </div>
