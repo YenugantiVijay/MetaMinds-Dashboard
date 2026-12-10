@@ -645,8 +645,8 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           selectedEmployeeId={selectedEmployeeId}
           onEmployeeChange={setSelectedEmployeeId}
         />
-        <div className="overview-grid lower-grid">
-          <section className="panel">
+        <div className="overview-grid lower-grid ceo-overview-grid">
+          <section className="panel attendance-board-panel">
             <div className="panel-heading">
               <div>
                 <h2>Today’s attendance</h2>
@@ -659,6 +659,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             <AttendanceTable
               rows={Array.isArray(data?.attendance) ? data.attendance : []}
               timezone={data?.settings?.timezone}
+              expectedMinutes={Number(data?.settings?.expected_working_minutes) || 480}
             />
           </section>
           <section className="panel">
@@ -882,7 +883,11 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
               View history <ArrowUpRight size={15} />
             </button>
           </div>
-          <AttendanceTable rows={teamRows} timezone={data?.settings?.timezone} />
+          <AttendanceTable
+            rows={teamRows}
+            timezone={data?.settings?.timezone}
+            expectedMinutes={Number(data?.settings?.expected_working_minutes) || 480}
+          />
         </section>
         {Boolean(data?.attendanceExceptions) && (
           <div className="notice notice-warning">
@@ -1139,7 +1144,15 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             </button>
           </div>
           {data?.recentAttendance?.length ? (
-            <AttendanceTable rows={data.recentAttendance} own timezone={data?.settings?.timezone} />
+            <AttendanceTable
+              rows={data.recentAttendance}
+              own
+              timezone={data?.settings?.timezone}
+              ownName={user.name}
+              ownEmployeeId={user.employeeId}
+              ownPhotoUrl={user.photoUrl}
+              expectedMinutes={Number(data?.settings?.expected_working_minutes) || 480}
+            />
           ) : (
             <EmptyState
               title="No attendance records yet"

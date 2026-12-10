@@ -600,7 +600,8 @@ function buildDashboard(user, context) {
       recentApplications: db.prepare("SELECT reference, full_name AS name, employment_type AS employmentType, status, created_at AS createdAt FROM employee_applications ORDER BY id DESC LIMIT 5").all(),
       attendance: db.prepare(`
         SELECT e.full_name AS name, e.employee_id AS employeeId, a.attendance_date AS date,
-               a.check_in AS checkIn, a.check_out AS checkOut, a.worked_minutes AS workedMinutes
+               e.photo_url AS photoUrl, a.check_in AS checkIn, a.check_out AS checkOut,
+               a.worked_minutes AS workedMinutes
         FROM attendance_records a JOIN employees e ON e.id = a.employee_id
         WHERE a.attendance_date = ? ORDER BY a.check_in DESC LIMIT 8
       `).all(today),
@@ -612,7 +613,8 @@ function buildDashboard(user, context) {
     const placeholders = employeeIds.map(() => "?").join(",");
     const teamAttendance = employeeIds.length ? db.prepare(`
       SELECT e.full_name AS name, e.employee_id AS employeeId, a.attendance_date AS date,
-             a.check_in AS checkIn, a.check_out AS checkOut, a.worked_minutes AS workedMinutes
+             e.photo_url AS photoUrl, a.check_in AS checkIn, a.check_out AS checkOut,
+             a.worked_minutes AS workedMinutes
       FROM attendance_records a JOIN employees e ON e.id = a.employee_id
       WHERE a.attendance_date = ? AND e.id IN (${placeholders}) ORDER BY a.check_in DESC
     `).all(today, ...employeeIds) : [];

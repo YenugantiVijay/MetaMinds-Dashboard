@@ -95,6 +95,7 @@ export type Attendance = {
   date: string;
   name?: string;
   employeeId?: string;
+  photoUrl?: string | null;
   checkIn: string;
   checkOut: string | null;
   workedMinutes: number | null;
