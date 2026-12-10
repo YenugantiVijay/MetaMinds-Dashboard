@@ -36,6 +36,7 @@ import { AttendanceTable } from "../attendance/AttendanceTable";
 import { OverviewHero } from "./OverviewHero";
 import { StatCard } from "./StatCard";
 import { AttendanceAnalyticsChart } from "./AttendanceAnalyticsChart";
+import { PlannedAbsencesBoard } from "./PlannedAbsencesBoard";
 import { EmployeeAttendanceDetail } from "../employees/EmployeeAttendanceDetail";
 
 export interface OverviewProps {
@@ -691,6 +692,13 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             )}
           </section>
         </div>
+        {data?.today && (data?.activePeople?.length ?? 0) > 0 && (
+          <PlannedAbsencesBoard
+            people={data.activePeople ?? []}
+            today={data.today}
+            onNavigate={onNavigate}
+          />
+        )}
         <section className="panel overview-departments">
           <div className="panel-heading">
             <div>
