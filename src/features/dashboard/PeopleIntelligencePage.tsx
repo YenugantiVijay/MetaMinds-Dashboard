@@ -4,6 +4,7 @@ import type { Attendance, Dashboard, NotifyFn, User } from "../../types";
 import { api, formatDate, formatTime } from "../../services/api";
 import { Button } from "../../components/ui/Button";
 import { PageHeader } from "../../components/ui/PageHeader";
+import { UserAvatar } from "../../components/ui/UserAvatar";
 
 type Correction = {
   id: number; attendanceRecordId: number; date: string; employeeName?: string; employeeCode?: string;
@@ -135,7 +136,7 @@ export function PeopleIntelligencePage({ user, notify }: { user: User; notify: N
           <Button type="submit" disabled={saving || !attendance.length}>Submit for review</Button>
         </form>}
         {canReview && !openCorrections.length && <p className="people-intel-empty">No pending correction requests in your team.</p>}
-        {canReview && openCorrections.map((item)=><article className="people-correction-item" key={item.id}><div className="people-correction-copy"><strong>{item.employeeName} · {formatDate(item.date)}</strong><span>Current: {formatTime(item.currentCheckIn)} – {formatTime(item.currentCheckOut)}</span><span>Requested: {formatTime(item.proposedCheckIn || item.currentCheckIn)} – {formatTime(item.proposedCheckOut || item.currentCheckOut)}</span><p>{item.reason}</p></div><div className="people-correction-actions"><Button type="button" disabled={saving} onClick={()=>void reviewCorrection(item,"approve")}><Check size={15}/> Approve</Button><Button type="button" variant="secondary" disabled={saving} onClick={()=>void reviewCorrection(item,"reject")}><X size={15}/> Reject</Button></div></article>)}
+        {canReview && openCorrections.map((item)=><article className="people-correction-item" key={item.id}><div className="people-correction-copy"><div className="employee-cell-with-avatar"><UserAvatar user={{ name: item.employeeName || "Employee" }} className="table-avatar" /><strong>{item.employeeName} · {formatDate(item.date)}</strong></div><span>Current: {formatTime(item.currentCheckIn)} – {formatTime(item.currentCheckOut)}</span><span>Requested: {formatTime(item.proposedCheckIn || item.currentCheckIn)} – {formatTime(item.proposedCheckOut || item.currentCheckOut)}</span><p>{item.reason}</p></div><div className="people-correction-actions"><Button type="button" disabled={saving} onClick={()=>void reviewCorrection(item,"approve")}><Check size={15}/> Approve</Button><Button type="button" variant="secondary" disabled={saving} onClick={()=>void reviewCorrection(item,"reject")}><X size={15}/> Reject</Button></div></article>)}
         {!canReview && <div className="people-skill-list">{corrections.map((item)=><article key={item.id}><div><strong>{formatDate(item.date)} · {item.status}</strong><span>{item.reason}</span></div><span className="people-intel-muted">{item.reviewedAt ? formatDate(item.reviewedAt) : "Awaiting review"}</span></article>)}</div>}
       </section>
     </div>
