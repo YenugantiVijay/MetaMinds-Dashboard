@@ -35,6 +35,8 @@ import { Coffee, Play } from "lucide-react";
 import { AttendanceTable } from "../attendance/AttendanceTable";
 import { OverviewHero } from "./OverviewHero";
 import { StatCard } from "./StatCard";
+import { AttendanceAnalyticsChart } from "./AttendanceAnalyticsChart";
+import { EmployeeAttendanceDetail } from "../employees/EmployeeAttendanceDetail";
 
 export interface OverviewProps {
   user: User;
@@ -48,6 +50,94 @@ function activePersonRole(person: NonNullable<Dashboard["activePeople"]>[number]
   if (person.role === "hr") return { key: "hr", label: "HR" };
   if (person.role === "ceo") return { key: "ceo", label: "CEO" };
   return { key: "employee", label: "Employee" };
+}
+
+function PeopleStatusSection({
+  people,
+  onProfileClick,
+}: {
+  people: NonNullable<Dashboard["activePeople"]>;
+  onProfileClick: (employeeId: number) => void;
+}) {
+  const active = people.filter((person) => person.status === "active");
+  const onLeave = people.filter((person) => person.status !== "active" && person.status !== "inactive");
+  const inactive = people.filter((person) => person.status === "inactive");
+  const groups = [
+    { key: "active", title: "Active now", detail: "Checked in today", people: active, dot: "status-active" },
+    { key: "leave", title: "On leave", detail: "Requested or approved for today", people: onLeave, dot: "status-leave" },
+    { key: "inactive", title: "Inactive", detail: "No attendance today", people: inactive, dot: "status-inactive" },
+  ];
+
+  return (
+    <section className="panel people-status-panel">
+      <div className="panel-heading people-status-heading">
+        <div>
+          <p className="eyebrow">PEOPLE STATUS</p>
+          <h2>People at a glance</h2>
+          <p>Live account, attendance, and leave status. Select a profile to open full attendance.</p>
+        </div>
+        <div className="people-status-legend" aria-label="People status colour legend">
+          <span><i className="status-dot-pulse status-active" />Active</span>
+          <span><i className="status-dot-pulse status-inactive" />Inactive</span>
+          <span><i className="status-dot-pulse status-leave" />Leave</span>
+          <span><i className="status-dot-pulse status-sick" />Sick leave</span>
+          <span><i className="status-dot-pulse status-casual" />Casual</span>
+          <span><i className="status-dot-pulse status-personal" />Personal</span>
+          <span><i className="status-dot-pulse status-annual" />Annual leave</span>
+          <span><i className="status-dot-pulse status-unpaid" />Unpaid</span>
+        </div>
+      </div>
+      <div className="people-status-grid">
+        {groups.map((group) => (
+          <div className="people-status-group" key={group.key}>
+            <div className="people-status-group-title">
+              <span><i className={`status-dot-pulse ${group.dot}`} />{group.title}</span>
+              <strong>{group.people.length}</strong>
+            </div>
+            <p>{group.detail}</p>
+            <div className="people-status-profiles">
+              {group.people.length ? group.people.map((person) => {
+                const role = activePersonRole(person);
+                const statusClass = person.status.includes("sick")
+                  ? "status-sick"
+                  : person.status.includes("casual")
+                  ? "status-casual"
+                  : person.status.includes("personal")
+                  ? "status-personal"
+                  : person.status.includes("unpaid")
+                  ? "status-unpaid"
+                  : person.status.includes("annual")
+                  ? "status-annual"
+                  : person.status === "active"
+                  ? "status-active"
+                  : person.status === "inactive"
+                  ? "status-inactive"
+                  : "status-leave";
+                return (
+                  <button
+                    type="button"
+                    className="people-status-profile"
+                    key={person.id}
+                    onClick={() => onProfileClick(person.id)}
+                    aria-label={`Open attendance details for ${person.name}`}
+                  >
+                    <span className="people-status-avatar">
+                      <UserAvatar user={{ name: person.name, photoUrl: person.photoUrl }} className="people-status-avatar-image" />
+                      <i className={`status-dot-pulse ${statusClass}`} />
+                    </span>
+                    <span className="people-status-copy">
+                      <strong>{person.name}</strong>
+                      <small>{role.label} · {person.statusLabel}</small>
+                    </span>
+                  </button>
+                );
+              }) : <span className="people-status-empty">No profiles in this group.</span>}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
 }
 
 interface OverviewChartsProps {
@@ -283,6 +373,8 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
   const [busy, setBusy] = useState(false);
   const [chartPeriod, setChartPeriod] = useState<"daily" | "weekly" | "monthly">("daily");
   const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
+  const [employeeDetailOpen, setEmployeeDetailOpen] = useState(false);
 
   const reload = useCallback(async () => {
     try {
@@ -456,27 +548,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             detail={`${data?.interns ?? 0} active interns`}
             icon={<Users size={20} />}
             tone="tone-blue"
-            className="active-people-card"
-          >
-            <div className="active-person-capsules">
-              {(data?.activePeople ?? []).map((person) => {
-                const role = activePersonRole(person);
-                return (
-                  <span className={`active-person-capsule role-${role.key}`} key={person.id} title={`${person.name} · ${role.label}`}>
-                    <UserAvatar user={{ name: person.name, photoUrl: person.photoUrl }} className="active-person-avatar" />
-                    <span>{person.name}</span>
-                  </span>
-                );
-              })}
-            </div>
-            <div className="active-role-legend" aria-label="Active person role colours">
-              <span><i className="legend-role role-team-lead" />Team Lead</span>
-              <span><i className="legend-role role-employee" />Employee</span>
-              <span><i className="legend-role role-ceo" />CEO</span>
-              <span><i className="legend-role role-hr" />HR</span>
-              <span><i className="legend-role role-intern" />Intern</span>
-            </div>
-          </StatCard>
+          />
           <StatCard
             label="Present today"
             value={data?.present ?? 0}
@@ -499,6 +571,11 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             tone="tone-amber"
           />
         </div>
+        <AttendanceAnalyticsChart
+          people={data?.activePeople ?? []}
+          selectedEmployeeId={selectedEmployeeId}
+          onEmployeeChange={setSelectedEmployeeId}
+        />
         <div className="overview-grid lower-grid">
           <section className="panel">
             <div className="panel-heading">
@@ -575,6 +652,13 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             />
           )}
         </section>
+        <PeopleStatusSection
+          people={data?.activePeople ?? []}
+          onProfileClick={(employeeId) => {
+            setSelectedEmployeeId(employeeId);
+            setEmployeeDetailOpen(true);
+          }}
+        />
         {Boolean(data?.attendanceExceptions) && (
           <div className="notice notice-warning">
             <Clock3 size={18} />
@@ -587,6 +671,13 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
               Open attendance
             </button>
           </div>
+        )}
+        {employeeDetailOpen && selectedEmployeeId && (
+          <EmployeeAttendanceDetail
+            employeeId={selectedEmployeeId}
+            onClose={() => setEmployeeDetailOpen(false)}
+            onEmployeeChange={setSelectedEmployeeId}
+          />
         )}
       </div>
     );

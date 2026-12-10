@@ -8,7 +8,7 @@ const demoDataDir = resolve(process.cwd(), ".meta-minds-demo");
 process.env.DATA_DIR = demoDataDir;
 process.env.NODE_ENV = "development";
 
-const [{ db }, { hashPassword, makeCompanyEmployeeId }] = await Promise.all([
+const [{ db }, { hashPassword, makeCompanyEmployeeId, localDateTimeToUtc, workedMinutes }] = await Promise.all([
   import("../src/database.mjs"),
   import("../src/domain.mjs"),
 ]);
@@ -49,7 +49,21 @@ const year = new Date().getFullYear();
 const accounts = [
   { role: "ceo", label: "CEO", name: "Demo CEO", email: "ceo@demo.local", password: "CeoDemo@1234" },
   { role: "team_lead", label: "Team Lead", name: "Demo Team Lead", email: "lead@demo.local", password: "LeadDemo@1234", employeeId: makeCompanyEmployeeId(year, "9001"), position: "Engineering Team Lead" },
+  { role: "team_lead", label: "Team Lead 2", name: "Demo Product Lead", email: "lead2@demo.local", password: "LeadTwoDemo@1234", employeeId: makeCompanyEmployeeId(year, "9003"), position: "Product Team Lead" },
   { role: "employee", label: "Employee", name: "Demo Employee", email: "employee@demo.local", password: "EmployeeDemo@1234", employeeId: makeCompanyEmployeeId(year, "9002"), position: "Software Engineer" },
+];
+
+const demoMembers = [
+  { name: "Demo Employee", email: "employee@demo.local", phone: "+91 98765 41000", position: "Software Engineer", employeeId: makeCompanyEmployeeId(year, "9002"), active: 1, checkIn: "09:45", checkOut: "18:15", breakMinutes: 30 },
+  { name: "Aarav Mehta", email: "aarav.demo@demo.local", phone: "+91 98765 41001", position: "Frontend Engineer", employeeId: makeCompanyEmployeeId(year, "9101"), active: 1, checkIn: "09:10", checkOut: "18:20", breakMinutes: 30 },
+  { name: "Maya Rao", email: "maya.demo@demo.local", phone: "+91 98765 41002", position: "Backend Engineer", employeeId: makeCompanyEmployeeId(year, "9102"), active: 1, checkIn: "10:20", checkOut: "18:05", breakMinutes: 25 },
+  { name: "Ravi Kumar", email: "ravi.demo@demo.local", phone: "+91 98765 41003", position: "QA Engineer", employeeId: makeCompanyEmployeeId(year, "9103"), active: 1, leaveType: "Sick leave", leaveStatus: "approved" },
+  { name: "Sneha Patel", email: "sneha.demo@demo.local", phone: "+91 98765 41004", position: "UX Designer", employeeId: makeCompanyEmployeeId(year, "9104"), active: 1, leaveType: "Casual leave", leaveStatus: "pending" },
+  { name: "Kiran Reddy", email: "kiran.demo@demo.local", phone: "+91 98765 41005", position: "Support Engineer", employeeId: makeCompanyEmployeeId(year, "9105"), active: 0 },
+  { name: "Nisha Sharma", email: "nisha.demo@demo.local", phone: "+91 98765 41006", position: "Product Analyst", employeeId: makeCompanyEmployeeId(year, "9106"), active: 1, checkIn: "09:35", checkOut: "17:50", breakMinutes: 40 },
+  { name: "Rahul Verma", email: "rahul.demo@demo.local", phone: "+91 98765 41007", position: "DevOps Engineer", employeeId: makeCompanyEmployeeId(year, "9107"), active: 1, leaveType: "Annual leave", leaveStatus: "approved" },
+  { name: "Priya Nair", email: "priya.demo@demo.local", phone: "+91 98765 41008", position: "Business Analyst", employeeId: makeCompanyEmployeeId(year, "9108"), active: 1, checkIn: "10:05", checkOut: "18:25", breakMinutes: 20 },
+  { name: "Arjun Singh", email: "arjun.demo@demo.local", phone: "+91 98765 41009", position: "Content Strategist", employeeId: makeCompanyEmployeeId(year, "9109"), active: 1, leaveType: "Unpaid leave", leaveStatus: "pending" },
 ];
 
 try {
@@ -83,6 +97,124 @@ try {
         ON CONFLICT(employee_id) DO UPDATE SET team_id = excluded.team_id
       `).run(teamId, account.employeeRowId);
     }
+
+    for (const leaveType of [
+      ["Sick leave", 0],
+      ["Casual leave", 1],
+      ["Personal leave request", 0],
+      ["Annual leave", 1],
+      ["Unpaid leave", 0],
+    ]) {
+      db.prepare("INSERT OR IGNORE INTO leave_types(name, paid, active) VALUES (?, ?, 1)")
+        .run(leaveType[0], leaveType[1]);
+    }
+
+    const leaveTypeIds = Object.fromEntries(
+      db.prepare("SELECT name, id FROM leave_types").all().map((row) => [row.name, row.id]),
+    );
+    const today = new Date().toISOString().slice(0, 10);
+    const todayDay = Number(today.slice(8, 10));
+    const currentMonth = today.slice(0, 7);
+    const insertAttendance = db.prepare(`
+      INSERT INTO attendance_records(
+        employee_id, attendance_date, check_in, check_out, worked_minutes,
+        break_minutes, status, checkout_reason
+      ) VALUES (?, ?, ?, ?, ?, ?, 'completed', 'workday_complete')
+    `);
+    const insertOpenAttendance = db.prepare(`
+      INSERT INTO attendance_records(
+        employee_id, attendance_date, check_in, check_out, worked_minutes,
+        break_minutes, status
+      ) VALUES (?, ?, ?, NULL, NULL, ?, 'active')
+    `);
+
+    for (const member of demoMembers) {
+      member.userId = Number(db.prepare(`
+        INSERT INTO users(email, password_hash, role, active)
+        VALUES (?, NULL, 'employee', ?)
+        ON CONFLICT(email) DO UPDATE SET role = 'employee', active = excluded.active
+        RETURNING id
+      `).get(member.email, member.active).id);
+      member.employeeRowId = Number(db.prepare(`
+        INSERT INTO employees(
+          user_id, employee_id, full_name, employment_type, position,
+          department_id, team_id, proposed_joining_date
+        )
+        VALUES (?, ?, ?, 'employee', ?, ?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+          employee_id = excluded.employee_id,
+          full_name = excluded.full_name,
+          position = excluded.position,
+          department_id = excluded.department_id,
+          team_id = excluded.team_id
+        RETURNING id
+      `).get(
+        member.userId,
+        member.employeeId,
+        member.name,
+        member.position,
+        departmentId,
+        teamId,
+        `${year}-01-01`,
+      ).id);
+      db.prepare(`
+        INSERT INTO team_members(team_id, employee_id) VALUES (?, ?)
+        ON CONFLICT(employee_id) DO UPDATE SET team_id = excluded.team_id
+      `).run(teamId, member.employeeRowId);
+      db.prepare(`
+        INSERT INTO employee_self_profiles(employee_id, phone, address, emergency_name, emergency_relationship, emergency_phone, updated_at)
+        VALUES (?, ?, '', '', '', '', ?)
+        ON CONFLICT(employee_id) DO UPDATE SET phone = excluded.phone, updated_at = excluded.updated_at
+      `).run(member.employeeRowId, member.phone, new Date().toISOString());
+
+      if (member.leaveType) {
+        db.prepare(`
+          INSERT INTO leave_requests(
+            employee_id, leave_type_id, start_date, end_date, reason,
+            working_days_count, pay_treatment, requires_ceo_approval,
+            policy_mode, reason_category, exemption_day, status
+          ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, 'legacy', 'demo', 0, ?)
+        `).run(
+          member.employeeRowId,
+          leaveTypeIds[member.leaveType],
+          today,
+          today,
+          `${member.leaveType} demo request`,
+          member.leaveType === "Unpaid leave" ? "unpaid" : "full_paid",
+          member.leaveType === "Unpaid leave" ? 1 : 0,
+          member.leaveStatus,
+        );
+      }
+
+      if (!member.checkIn) continue;
+      for (let day = 1; day <= todayDay; day += 1) {
+        const date = `${currentMonth}-${String(day).padStart(2, "0")}`;
+        const isNoClockOut = member.employeeId.endsWith("9102") && day === todayDay
+          || member.employeeId.endsWith("9106") && day === 5;
+        const checkIn = localDateTimeToUtc(date, member.checkIn, "Asia/Kolkata").toISOString();
+        const checkOut = isNoClockOut
+          ? null
+          : localDateTimeToUtc(date, member.checkOut, "Asia/Kolkata").toISOString();
+        if (checkOut) {
+          const minutes = workedMinutes(checkIn, checkOut, member.breakMinutes);
+          insertAttendance.run(
+            member.employeeRowId,
+            date,
+            checkIn,
+            checkOut,
+            minutes,
+            member.breakMinutes,
+          );
+        } else {
+          insertOpenAttendance.run(
+            member.employeeRowId,
+            date,
+            checkIn,
+            member.breakMinutes,
+          );
+        }
+      }
+    }
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -93,6 +225,7 @@ try {
   for (const account of accounts) {
     console.log(`${account.label}: ${account.email}${account.employeeId ? ` / ${account.employeeId}` : ""} | ${account.password}`);
   }
+  console.log(`10 demo people profiles ready in the isolated database: ${demoMembers.length}`);
   console.log("These demo credentials are local-only. Never use or deploy them in production.");
 } finally {
   db.close();

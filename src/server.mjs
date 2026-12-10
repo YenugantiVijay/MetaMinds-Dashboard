@@ -359,7 +359,7 @@ async function drainOutbox() {
       try {
         payload = decryptPayload(message.encrypted_payload);
       } catch (error) {
-        db.prepare("UPDATE email_outbox SET status = 'failed', last_error = ? WHERE id = ?")
+        db.prepare("UPDATE email_outbox SET status = 'pending', last_error = ? WHERE id = ?")
           .run(`Outbox payload could not be decrypted (${error.code ?? "DECRYPTION_FAILED"})`, message.id);
         continue;
       }
@@ -464,10 +464,46 @@ function buildDashboard(user, context) {
       interns: db.prepare("SELECT COUNT(*) AS value FROM employees e JOIN users u ON u.id = e.user_id WHERE e.employment_type = 'intern' AND u.active = 1").get().value,
       activePeople: db.prepare(`
         SELECT e.id, e.full_name AS name, e.employee_id AS employeeId, u.role,
-               e.employment_type AS employmentType, e.photo_url AS photoUrl
-        FROM employees e JOIN users u ON u.id = e.user_id
-        WHERE u.active = 1 ORDER BY e.full_name
-      `).all(),
+               e.employment_type AS employmentType, e.photo_url AS photoUrl,
+               u.active AS accountActive,
+               CASE
+                 WHEN u.active = 0 THEN 'inactive'
+                 WHEN leave.id IS NOT NULL THEN
+                   CASE LOWER(leave_type.name)
+                     WHEN 'sick leave' THEN CASE leave.status WHEN 'pending' THEN 'sick_leave_pending' ELSE 'sick_leave' END
+                     WHEN 'casual leave' THEN CASE leave.status WHEN 'pending' THEN 'casual_leave_pending' ELSE 'casual_leave' END
+                     WHEN 'personal leave request' THEN CASE leave.status WHEN 'pending' THEN 'personal_leave_pending' ELSE 'personal_leave' END
+                     WHEN 'annual leave' THEN CASE leave.status WHEN 'pending' THEN 'annual_leave_pending' ELSE 'annual_leave' END
+                     WHEN 'unpaid leave' THEN CASE leave.status WHEN 'pending' THEN 'unpaid_leave_pending' ELSE 'unpaid_leave' END
+                     ELSE CASE leave.status WHEN 'pending' THEN 'leave_pending' ELSE 'leave' END
+                   END
+                 WHEN attendance.id IS NOT NULL THEN 'active'
+                 ELSE 'inactive'
+               END AS status,
+               CASE
+                 WHEN u.active = 0 THEN 'Inactive'
+                 WHEN leave.id IS NOT NULL THEN
+                   CASE WHEN leave.status = 'pending' THEN 'Pending ' ELSE '' END || leave_type.name
+                 WHEN attendance.id IS NOT NULL THEN 'Active'
+                 ELSE 'Inactive'
+               END AS statusLabel,
+               leave_type.name AS leaveType,
+               leave.status AS leaveStatus
+        FROM employees e
+        JOIN users u ON u.id = e.user_id
+        LEFT JOIN leave_requests leave ON leave.id = (
+          SELECT candidate.id FROM leave_requests candidate
+          WHERE candidate.employee_id = e.id
+            AND candidate.status IN ('pending', 'approved')
+            AND candidate.start_date <= ? AND candidate.end_date >= ?
+          ORDER BY CASE candidate.status WHEN 'approved' THEN 0 ELSE 1 END, candidate.id DESC
+          LIMIT 1
+        )
+        LEFT JOIN leave_types leave_type ON leave_type.id = leave.leave_type_id
+        LEFT JOIN attendance_records attendance ON attendance.employee_id = e.id
+          AND attendance.attendance_date = ?
+        ORDER BY e.full_name
+      `).all(today, today, today),
       present: db.prepare("SELECT COUNT(*) AS value FROM attendance_records WHERE attendance_date = ?").get(today).value,
       pendingApplications: db.prepare("SELECT COUNT(*) AS value FROM employee_applications WHERE status = 'pending'").get().value,
       pendingLeaves: db.prepare("SELECT COUNT(*) AS value FROM leave_requests WHERE status = 'pending'").get().value,
@@ -1403,6 +1439,104 @@ function attendanceRecordsFor(user, month) {
   `).all(employee.id, month);
 }
 
+function analyticsPeriodKeys(range, today) {
+  const keys = [];
+  if (range === "day") {
+    const cursor = new Date(`${today}T00:00:00Z`);
+    for (let offset = 29; offset >= 0; offset -= 1) {
+      const date = new Date(cursor);
+      date.setUTCDate(date.getUTCDate() - offset);
+      keys.push(date.toISOString().slice(0, 10));
+    }
+    return keys;
+  }
+  if (range === "month") {
+    const cursor = new Date(`${today.slice(0, 7)}-01T00:00:00Z`);
+    for (let offset = 11; offset >= 0; offset -= 1) {
+      const date = new Date(cursor);
+      date.setUTCMonth(date.getUTCMonth() - offset);
+      keys.push(date.toISOString().slice(0, 7));
+    }
+    return keys;
+  }
+  const year = Number(today.slice(0, 4));
+  for (let offset = 4; offset >= 0; offset -= 1) keys.push(String(year - offset));
+  return keys;
+}
+
+function attendanceAnalyticsFor(user, range, employeeRowId, context) {
+  if (!["day", "month", "year"].includes(range)) fail(400, "Analytics range must be day, month, or year.");
+  let selectedEmployeeId = employeeRowId;
+  if (selectedEmployeeId !== null) {
+    selectedEmployeeId = requiredPositiveInteger(selectedEmployeeId, "Employee ID");
+    if (!canAccessEmployee(user, selectedEmployeeId)) fail(403, "This employee is outside your authorized attendance view.");
+  } else if (user.role === "employee") {
+    selectedEmployeeId = getEmployeeForUser(user).id;
+  }
+
+  const settings = settingsObject();
+  const today = currentDateInZone(settings.timezone || "Asia/Kolkata", undefined, context);
+  const keys = analyticsPeriodKeys(range, today);
+  const group = range === "day" ? "attendance_date" : range === "month"
+    ? "strftime('%Y-%m', attendance_date)"
+    : "strftime('%Y', attendance_date)";
+  const start = range === "day" ? dateOffset(today, -29) : range === "month"
+    ? monthOffset(today, -11)
+    : `${Number(today.slice(0, 4)) - 4}-01-01`;
+  let scope = "";
+  const params = [today, start, today];
+  if (selectedEmployeeId !== null) {
+    scope = " AND a.employee_id = ?";
+    params.push(selectedEmployeeId);
+  } else if (user.role === "team_lead") {
+    const visible = listVisibleEmployees(user).map((employee) => employee.id);
+    if (!visible.length) return { range, employeeId: null, today, data: keys.map((key) => ({ key, averageMinutes: null, records: 0 })) };
+    scope = ` AND a.employee_id IN (${visible.map(() => "?").join(",")})`;
+    params.push(...visible);
+  }
+  const rows = db.prepare(`
+    SELECT ${group} AS key,
+           ROUND(AVG(CASE
+             WHEN a.worked_minutes IS NOT NULL THEN a.worked_minutes
+             WHEN a.check_out IS NULL AND a.attendance_date = ? THEN
+               MAX(0, CAST((julianday('now') - julianday(a.check_in)) * 1440 AS INTEGER))
+             ELSE 0
+           END), 0) AS averageMinutes,
+           COUNT(*) AS records
+    FROM attendance_records a
+    JOIN employees e ON e.id = a.employee_id
+    JOIN users u ON u.id = e.user_id AND u.active = 1
+    WHERE a.attendance_date >= ? AND a.attendance_date <= ? ${scope}
+    GROUP BY ${group}
+  `).all(...params);
+  const byKey = new Map(rows.map((row) => [row.key, row]));
+  return {
+    range,
+    employeeId: selectedEmployeeId,
+    today,
+    data: keys.map((key) => {
+      const row = byKey.get(key);
+      return {
+        key,
+        averageMinutes: row?.averageMinutes ?? null,
+        records: row?.records ?? 0,
+      };
+    }),
+  };
+}
+
+function dateOffset(date, offset) {
+  const result = new Date(`${date}T00:00:00Z`);
+  result.setUTCDate(result.getUTCDate() + offset);
+  return result.toISOString().slice(0, 10);
+}
+
+function monthOffset(date, offset) {
+  const result = new Date(`${date.slice(0, 7)}-01T00:00:00Z`);
+  result.setUTCMonth(result.getUTCMonth() + offset);
+  return result.toISOString().slice(0, 10);
+}
+
 function monthDateKeys(month) {
   const match = /^(\d{4})-(\d{2})$/.exec(month);
   if (!match) fail(400, "Month must use YYYY-MM format.");
@@ -1829,6 +1963,19 @@ async function route(req, res, context, body, url) {
     const user = requireUser(context);
     if (!["ceo", "hr", "team_lead", "employee"].includes(user.role)) fail(403, "Not authorized.");
     return { status: 200, body: listVisibleEmployees(user) };
+  }
+  if (method === "GET" && path === "/api/attendance/analytics") {
+    const user = requireUser(context);
+    const selected = url.searchParams.get("employeeId");
+    return {
+      status: 200,
+      body: attendanceAnalyticsFor(
+        user,
+        url.searchParams.get("range") || "day",
+        selected ? selected : null,
+        context,
+      ),
+    };
   }
   const employeeAttendanceMatch = path.match(/^\/api\/employees\/(\d+)\/attendance$/);
   if (method === "GET" && employeeAttendanceMatch) {
