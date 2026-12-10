@@ -321,6 +321,17 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   });
   assert.equal(loopbackAliasLogin.status, 200, JSON.stringify(loopbackAliasLogin.payload));
 
+  const localDevPortAliasJar = {};
+  const localDevPortAliasSession = await request("/api/auth/me", { jar: localDevPortAliasJar });
+  const localDevPortAliasLogin = await request("/api/auth/login", {
+    jar: localDevPortAliasJar,
+    csrf: localDevPortAliasSession.payload.csrfToken,
+    method: "POST",
+    headers: { Origin: "http://localhost:5174" },
+    body: { identifier: "ceo@example.test", password: "Test-only CEO password 9876!" },
+  });
+  assert.equal(localDevPortAliasLogin.status, 200, JSON.stringify(localDevPortAliasLogin.payload));
+
   const ceoDashboard = await request("/api/dashboard", { jar: adminJar });
   assert.equal(ceoDashboard.payload.role, "ceo");
   assert.equal(ceoDashboard.payload.settings.scheduled_start, "10:00");

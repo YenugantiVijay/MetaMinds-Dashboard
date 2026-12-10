@@ -221,11 +221,10 @@ function checkCsrf(req, context) {
     try {
       const requestOrigin = new URL(origin);
       const localOriginAliases = new Set(["localhost", "127.0.0.1", "[::1]"]);
-      const sameLocalDemoOrigin = !isProduction &&
+      const sameLocalDevOrigin = !isProduction &&
         requestOrigin.protocol === "http:" && appUrl.protocol === "http:" &&
-        localOriginAliases.has(requestOrigin.hostname) && localOriginAliases.has(appUrl.hostname) &&
-        requestOrigin.port === appUrl.port;
-      if (requestOrigin.origin !== appUrl.origin && !sameLocalDemoOrigin) fail(403, "Request origin is not allowed.");
+        localOriginAliases.has(requestOrigin.hostname) && localOriginAliases.has(appUrl.hostname);
+      if (requestOrigin.origin !== appUrl.origin && !sameLocalDevOrigin) fail(403, "Request origin is not allowed.");
     } catch {
       fail(403, "Request origin is not allowed.");
     }
