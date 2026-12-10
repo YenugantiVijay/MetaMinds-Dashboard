@@ -93,6 +93,20 @@ async function capture(name) {
   console.log(`[Screenshot captured] ${dest}`);
 }
 
+async function finishEmailAuthentication() {
+  const authenticationCodeInput = page.locator("#login-authentication-code");
+  await authenticationCodeInput.waitFor({ state: "visible" });
+  let code = "";
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const match = [...smtpMessages].reverse().map((message) => message.match(/font-size:34px[^>]*>([A-HJ-NP-Z2-9]{6})<\/div>/)).find(Boolean);
+    if (match) { code = match[1]; break; }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.ok(code, "Expected a sign-in authentication code email.");
+  await authenticationCodeInput.fill(code);
+  await page.getByRole("button", { name: "Verify and sign in" }).click();
+}
+
 before(async () => {
   dataDir = mkdtempSync(join(tmpdir(), "meta-minds-browser-test-"));
   const port = await freePort();
@@ -195,6 +209,7 @@ test("Scenario 1 — Employee login and dashboard initial rendering", async () =
   await page.fill("#login-password", "Employee@SecurePassword123!");
 
   await page.click("button[type='submit']");
+  await finishEmailAuthentication();
 
   // Wait for Employee Dashboard
   await page.waitForSelector(".profile-panel", { timeout: 10000 });
@@ -683,6 +698,7 @@ test("Scenario 14 — 4-step registration collects 7 required encrypted document
   await page.locator("#login-password").click();
   await page.locator("#login-password").fill("Admin@SecurePassword123!");
   await page.locator("button[type='submit']").click();
+  await finishEmailAuthentication();
   await page.locator(".side-nav button:has-text('Applications')").first().click();
   await page.getByRole("button", { name: /Invite candidate/i }).click();
   await page.getByLabel("Candidate name").fill("Priya Nair");
@@ -756,6 +772,7 @@ test("Scenario 14 — 4-step registration collects 7 required encrypted document
   await page.click("#login-password");
   await page.fill("#login-password", "Admin@SecurePassword123!");
   await page.click("button[type='submit']");
+  await finishEmailAuthentication();
   await page.locator(".side-nav button:has-text('Applications')").first().click();
   await page.locator("button[aria-label='Open application for Priya Nair']").click();
   await page.getByText("7 / 7 Attached").waitFor({ state: "visible" });

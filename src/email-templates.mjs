@@ -51,6 +51,26 @@ export function applicationOtpEmail({ name, code, expiryMinutes }) {
   };
 }
 
+export function loginAuthenticationEmail({ name, code, expiryHours }) {
+  const safeName = escapeHtml(name);
+  const safeCode = escapeHtml(code);
+  const html = emailLayout({
+    preheader: "Your MetaMinds sign-in authentication code",
+    heading: "Confirm your sign-in",
+    content: `<p style="margin:0 0 18px;font-size:15px;line-height:1.7;color:#53647a;">Hello ${safeName}, enter this one-time code to finish signing in to the MetaMinds employee portal.</p>
+        <div style="margin:24px 0;padding:20px 16px;border:1px solid #dbe8f8;border-radius:12px;background:#f5f9ff;text-align:center;">
+          <div style="margin-bottom:8px;font-size:11px;font-weight:700;letter-spacing:1.4px;color:#7186a1;">YOUR SIGN-IN CODE</div>
+          <div style="font-family:Consolas,monospace;font-size:34px;font-weight:700;letter-spacing:8px;color:#2569b6;">${safeCode}</div>
+        </div>
+        <p style="margin:0;font-size:14px;line-height:1.7;color:#53647a;">This one-time code expires in ${Number(expiryHours)} hours. If you did not try to sign in, ignore this email and consider changing your password.</p>`,
+  });
+  return {
+    subject: "Your MetaMinds sign-in code",
+    text: `Hello ${name}, your MetaMinds sign-in authentication code is ${code}. It expires in ${expiryHours} hours and can be used once. Do not share it with anyone.`,
+    html,
+  };
+}
+
 export function applicationSubmittedEmail({ name, position, employmentType, appUrl }) {
   const safeName = escapeHtml(name);
   const safePosition = escapeHtml(position);

@@ -2,6 +2,7 @@ import test, { after, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer as createTcpServer } from "node:net";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,6 +57,15 @@ async function request(path, { jar, csrf, method = "GET", body, testDate } = {})
   return { status: response.status, payload, response };
 }
 
+function establishTestSession(jar, userId, csrf) {
+  const token = randomBytes(32).toString("base64url");
+  const hash = (value) => createHash("sha256").update(value).digest("hex");
+  db.prepare("INSERT INTO sessions(token_hash, csrf_hash, user_id, expires_at) VALUES (?, ?, ?, ?)")
+    .run(hash(token), hash(csrf), userId, new Date(Date.now() + 60 * 60 * 1000).toISOString());
+  jar.mm_session = token;
+  jar.mm_csrf = csrf;
+}
+
 async function waitForServer() {
   for (let attempt = 0; attempt < 60; attempt += 1) {
     try {
@@ -99,35 +109,17 @@ before(async () => {
     VALUES (100, 20, 'MM-2026-0001', 'Arjun Sharma', 'employee', 'Senior Developer', '2026-01-01')
   `).run();
 
-  // Initial session & CSRF for CEO
+  // Authenticate test actors directly; sign-in code coverage lives in server.test.mjs.
   const adminMe = await request("/api/auth/me", { jar: adminJar });
   assert.equal(adminMe.status, 200);
   adminCsrf = adminMe.payload.csrfToken;
-
-  // Login CEO
-  const ceoAuth = await request("/api/auth/login", {
-    jar: adminJar,
-    csrf: adminCsrf,
-    method: "POST",
-    body: { identifier: "ceo@metaminds.local", password: "Admin@SecurePassword123!" },
-  });
-  assert.equal(ceoAuth.status, 200);
-  adminCsrf = ceoAuth.payload.csrfToken;
+  establishTestSession(adminJar, 10, adminCsrf);
 
   // Initial session & CSRF for Employee
   const empMe = await request("/api/auth/me", { jar: employeeJar });
   assert.equal(empMe.status, 200);
   employeeCsrf = empMe.payload.csrfToken;
-
-  // Login Employee
-  const empAuth = await request("/api/auth/login", {
-    jar: employeeJar,
-    csrf: employeeCsrf,
-    method: "POST",
-    body: { identifier: "MM-2026-0001", password: "Employee@SecurePassword123!" },
-  });
-  assert.equal(empAuth.status, 200);
-  employeeCsrf = empAuth.payload.csrfToken;
+  establishTestSession(employeeJar, 20, employeeCsrf);
 });
 
 after(() => {

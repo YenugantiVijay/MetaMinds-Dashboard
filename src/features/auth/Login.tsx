@@ -5,13 +5,17 @@ import { AuthAside, AuthShellBackgroundIcons } from "../../components/layout";
 
 export interface LoginProps {
   onLogin: (identifier: string, password: string) => Promise<void>;
+  onVerifyCode: (code: string) => Promise<void>;
+  challenge: { challengeToken: string; destination: string; expiresInHours: number } | null;
+  onRestart: () => void;
   onForgot: () => void;
   initialIdentifier?: string;
 }
 
-export function Login({ onLogin, onForgot, initialIdentifier }: LoginProps) {
+export function Login({ onLogin, onVerifyCode, challenge, onRestart, onForgot, initialIdentifier }: LoginProps) {
   const [identifier, setIdentifier] = useState(initialIdentifier || "");
   const [password, setPassword] = useState("");
+  const [authenticationCode, setAuthenticationCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -58,7 +62,12 @@ export function Login({ onLogin, onForgot, initialIdentifier }: LoginProps) {
     setBusy(true);
     setError("");
     try {
-      await onLogin(identifier, password);
+      if (challenge) {
+        await onVerifyCode(authenticationCode);
+      } else {
+        await onLogin(identifier, password);
+        setPassword("");
+      }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "We couldn’t sign you in. Check your details and try again.");
     } finally {
@@ -111,6 +120,7 @@ export function Login({ onLogin, onForgot, initialIdentifier }: LoginProps) {
               />
 
               {/* Identifier Input Field (Empty by default, showing placeholder, autofill disabled) */}
+              {!challenge ? <>
               <div className="auth-field-group">
                 <label htmlFor="login-identifier" className="auth-field-label">
                   <span>Work email or employee ID</span>
@@ -197,6 +207,30 @@ export function Login({ onLogin, onForgot, initialIdentifier }: LoginProps) {
                   <span>That is an application reference, not a sign-in ID. Use your work email or the employee ID in your approval email (MM-YYYY-NNNN). Sign-in is available after approval.</span>
                 </div>
               )}
+              </> : <section className="auth-field-group" aria-label="Email authentication code">
+                <p className="login-subtitle">We found your account and sent a sign-in code to <strong>{challenge.destination}</strong>.</p>
+                <label htmlFor="login-authentication-code" className="auth-field-label"><span>Authentication code</span></label>
+                <div className="clean-input-wrap">
+                  <input
+                    id="login-authentication-code"
+                    name="login-authentication-code"
+                    type="text"
+                    required
+                    autoComplete="one-time-code"
+                    inputMode="text"
+                    minLength={6}
+                    maxLength={6}
+                    autoCapitalize="characters"
+                    value={authenticationCode}
+                    onChange={(event) => setAuthenticationCode(event.target.value.toUpperCase().replace(/[^A-HJ-NP-Z2-9]/g, ""))}
+                    placeholder="6-character code"
+                    className="clean-auth-input"
+                    aria-describedby="login-auth-code-expiry"
+                  />
+                </div>
+                <span id="login-auth-code-expiry" className="field-hint">This one-time code expires in {challenge.expiresInHours} hours.</span>
+                <button type="button" className="forgot-link-btn" onClick={() => { setAuthenticationCode(""); setError(""); onRestart(); }}>Start sign-in again</button>
+              </section>}
 
               {/* Error Message */}
               {error && (
@@ -217,18 +251,18 @@ export function Login({ onLogin, onForgot, initialIdentifier }: LoginProps) {
                   {busy ? (
                     <>
                       <span className="btn-spinner" aria-hidden="true" />
-                      <span>Signing in…</span>
+                      <span>{challenge ? "Verifying code…" : "Checking account…"}</span>
                     </>
                   ) : (
                     <>
-                      <span>Sign in</span>
+                      <span>{challenge ? "Verify and sign in" : "Continue"}</span>
                       <ArrowUpRight size={15} className="btn-arrow" />
                     </>
                   )}
                 </span>
               </button>
               <span className="native-checkbox-hidden" role="status" aria-live="polite">
-                {busy ? "Signing in, please wait." : ""}
+                {busy ? (challenge ? "Verifying your code, please wait." : "Checking your account, please wait.") : ""}
               </span>
             </form>
 

@@ -51,6 +51,7 @@ export function App() {
     emailQueued: boolean;
   } | null>(null);
   const [prefilledIdentifier, setPrefilledIdentifier] = useState("");
+  const [loginChallenge, setLoginChallenge] = useState<{ challengeToken: string; destination: string; expiresInHours: number } | null>(null);
   const [activationComplete, setActivationComplete] = useState(false);
   const [resetMode, setResetMode] = useState(false);
   const [resetComplete, setResetComplete] = useState(false);
@@ -120,10 +121,20 @@ export function App() {
   }, []);
 
   async function login(identifier: string, password: string) {
-    const result = await api<{ user: User; csrfToken: string }>("/api/auth/login", {
+    const result = await api<{ requiresAuthenticationCode: true; challengeToken: string; destination: string; expiresInHours: number }>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({ identifier, password }),
     });
+    setLoginChallenge({ challengeToken: result.challengeToken, destination: result.destination, expiresInHours: result.expiresInHours });
+  }
+
+  async function verifyLoginCode(code: string) {
+    if (!loginChallenge) throw new Error("Start sign-in again to request a new authentication code.");
+    const result = await api<{ user: User; csrfToken: string }>("/api/auth/login/verify", {
+      method: "POST",
+      body: JSON.stringify({ challengeToken: loginChallenge.challengeToken, code }),
+    });
+    setLoginChallenge(null);
     setUser(result.user);
     setSection("overview");
   }
@@ -209,6 +220,9 @@ export function App() {
       <>
         <Login
           onLogin={login}
+          onVerifyCode={verifyLoginCode}
+          challenge={loginChallenge}
+          onRestart={() => setLoginChallenge(null)}
           onForgot={() => setResetMode(true)}
           initialIdentifier={prefilledIdentifier}
         />
