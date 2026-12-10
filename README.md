@@ -54,7 +54,13 @@ npm run setup:admin
 npm run dev
 ```
 
-The setup command asks for the first CEO/MD email and accepts the password without echoing it. It refuses to create a second CEO. The project has no demo-account seeder or demo sign-in shortcut. The development frontend is at `http://localhost:5173`.
+The setup command asks for the first CEO/MD email and accepts the password without echoing it. It refuses to create a second CEO. No demo accounts are added to the normal database by default. For an isolated local walkthrough, follow **Local demo accounts** below. The development frontend is at `http://localhost:5173`.
+
+## Local demo accounts
+
+To explore CEO, Team Lead, and employee views without changing your normal database, run `npm run demo:setup` in a terminal. Enter three distinct email addresses whose inboxes you can access; sign-in codes will be sent to those addresses. The command generates strong passwords and prints each account's email, password, and employee ID (for the two employee roles). Save the passwords when shown.
+
+Configure SMTP in `.env` so the three inboxes can receive sign-in codes, then run `npm run demo` and open `http://localhost:5173`. Sign in separately with each account to see the role-specific portal. The demo uses the isolated `.meta-minds-demo` database and is not seeded into the normal or production database. Do not deploy this local demo database.
 
 To invite a candidate, sign in with the CEO account, open **Applications**, select **Invite candidate**, enter the interviewed candidate's name and email, and create the invitation. If SMTP is configured, the portal queues an email; otherwise copy the displayed one-time link and send it yourself. The candidate uses that link to register. You can revoke an unused link from the invitations list.
 

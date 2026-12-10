@@ -24,6 +24,7 @@ import { runAttendanceAutomation, ATTENDANCE_TARGET_MINUTES, ATTENDANCE_WARNING_
 import { employeeSelfService } from "./hr-self-service.mjs";
 
 const port = Number(process.env.PORT || 3001);
+const host = process.env.HOST || "0.0.0.0";
 const appUrl = new URL(process.env.APP_URL || "http://localhost:5173");
 const isProduction = process.env.NODE_ENV === "production";
 if (isProduction && appUrl.protocol !== "https:") throw new Error("Production APP_URL must use HTTPS.");
@@ -2966,7 +2967,7 @@ setInterval(() => {
   void drainOutbox();
 }, 60_000).unref();
 void drainOutbox();
-server.listen(port, () => {
+server.listen(port, host, () => {
   console.log(`MetaMinds Pvt. Ltd. portal API listening on http://localhost:${port}`);
   if (!smtpConfiguration().configured) console.log(smtpConfiguration().message);
 });
