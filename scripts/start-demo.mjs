@@ -1,12 +1,17 @@
-import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import process from "node:process";
 
 const demoDataDir = resolve(process.cwd(), ".meta-minds-demo");
-if (!existsSync(resolve(demoDataDir, "portal.sqlite"))) {
-  throw new Error("Demo accounts are not set up yet. Run `npm run demo:setup` first.");
+const setup = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", "scripts/setup-demo-accounts.mjs"], {
+  cwd: process.cwd(),
+  env: { ...process.env, NODE_ENV: "development" },
+  encoding: "utf8",
+});
+if (setup.error || setup.status !== 0) {
+  throw new Error(setup.stderr || setup.error?.message || "Could not prepare the isolated demo accounts.");
 }
+process.stdout.write(setup.stdout);
 
 const demo = spawn(process.execPath, ["dev.mjs"], {
   cwd: process.cwd(),

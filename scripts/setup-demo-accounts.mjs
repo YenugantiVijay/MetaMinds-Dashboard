@@ -21,23 +21,35 @@ const accounts = [
 ];
 
 try {
-  if (db.prepare("SELECT 1 FROM users LIMIT 1").get()) {
-    throw new Error("Demo accounts already exist in the isolated .meta-minds-demo database.");
-  }
-
   db.exec("BEGIN IMMEDIATE");
   try {
-    const departmentId = Number(db.prepare("INSERT INTO departments(name) VALUES ('Demo Engineering') RETURNING id").get().id);
-    const teamId = Number(db.prepare("INSERT INTO teams(name, department_id) VALUES ('Demo Product Team', ?) RETURNING id").get(departmentId).id);
+    db.prepare("INSERT INTO departments(name) VALUES ('Demo Engineering') ON CONFLICT(name) DO NOTHING").run();
+    const departmentId = Number(db.prepare("SELECT id FROM departments WHERE name = 'Demo Engineering'").get().id);
+    const teamId = Number(db.prepare(`
+      INSERT INTO teams(name, department_id) VALUES ('Demo Product Team', ?)
+      ON CONFLICT(name) DO UPDATE SET department_id = excluded.department_id
+      RETURNING id
+    `).get(departmentId).id);
+
     for (const account of accounts) {
-      account.userId = Number(db.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, ?, 1) RETURNING id")
-        .get(account.email, hashPassword(account.password), account.role).id);
+      account.userId = Number(db.prepare(`
+        INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, ?, 1)
+        ON CONFLICT(email) DO UPDATE SET password_hash = excluded.password_hash, role = excluded.role, active = 1
+        RETURNING id
+      `).get(account.email, hashPassword(account.password), account.role).id);
       if (!account.employeeId) continue;
       account.employeeRowId = Number(db.prepare(`
         INSERT INTO employees(user_id, employee_id, full_name, employment_type, position, department_id, team_id, proposed_joining_date)
-        VALUES (?, ?, ?, 'employee', ?, ?, ?, ?) RETURNING id
+        VALUES (?, ?, ?, 'employee', ?, ?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET employee_id = excluded.employee_id, full_name = excluded.full_name,
+          employment_type = excluded.employment_type, position = excluded.position, department_id = excluded.department_id,
+          team_id = excluded.team_id
+        RETURNING id
       `).get(account.userId, account.employeeId, account.name, account.position, departmentId, teamId, `${year}-01-01`).id);
-      db.prepare("INSERT INTO team_members(team_id, employee_id) VALUES (?, ?)").run(teamId, account.employeeRowId);
+      db.prepare(`
+        INSERT INTO team_members(team_id, employee_id) VALUES (?, ?)
+        ON CONFLICT(employee_id) DO UPDATE SET team_id = excluded.team_id
+      `).run(teamId, account.employeeRowId);
     }
     db.exec("COMMIT");
   } catch (error) {
@@ -45,11 +57,11 @@ try {
     throw error;
   }
 
-  console.log(`Demo accounts created in the isolated database: ${demoDataDir}`);
+  console.log(`Demo accounts ready in the isolated database: ${demoDataDir}`);
   for (const account of accounts) {
     console.log(`${account.label}: ${account.email}${account.employeeId ? ` / ${account.employeeId}` : ""} | ${account.password}`);
   }
-  console.log("These simple demo credentials work only with `npm run demo`; never use or deploy them in production.");
+  console.log("These demo credentials are local-only. Never use or deploy them in production.");
 } finally {
   db.close();
 }
