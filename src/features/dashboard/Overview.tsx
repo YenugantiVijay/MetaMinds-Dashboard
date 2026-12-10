@@ -37,6 +37,7 @@ import { OverviewHero } from "./OverviewHero";
 import { StatCard } from "./StatCard";
 import { AttendanceAnalyticsChart } from "./AttendanceAnalyticsChart";
 import { PlannedAbsencesBoard } from "./PlannedAbsencesBoard";
+import { FutureEventsCard } from "./FutureEventsCard";
 import { EmployeeAttendanceDetail } from "../employees/EmployeeAttendanceDetail";
 
 export interface OverviewProps {
@@ -699,33 +700,43 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             onNavigate={onNavigate}
           />
         )}
-        <section className="panel overview-departments">
-          <div className="panel-heading">
-            <div>
-              <h2>People by department</h2>
-              <p>Active employee records</p>
+        <div className="overview-grid lower-grid">
+          <section className="panel overview-departments">
+            <div className="panel-heading">
+              <div>
+                <h2>People by department</h2>
+                <p>Active employee records</p>
+              </div>
+              <span className="panel-icon">
+                <Users size={18} />
+              </span>
             </div>
-            <span className="panel-icon">
-              <Users size={18} />
-            </span>
-          </div>
-          {data?.departmentDistribution?.length ? (
-            <div className="department-list">
-              {data.departmentDistribution.map((item) => (
-                <div className="department-row" key={item.name}>
-                  <span className="department-dot" />
-                  <span>{item.name}</span>
-                  <strong>{item.count}</strong>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <EmptyState
-              title="No department data"
-              detail="Department counts will appear after approved onboarding."
+            {data?.departmentDistribution?.length ? (
+              <div className="department-list">
+                {data.departmentDistribution.map((item) => (
+                  <div className="department-row" key={item.name}>
+                    <span className="department-dot" />
+                    <span>{item.name}</span>
+                    <strong>{item.count}</strong>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <EmptyState
+                title="No department data"
+                detail="Department counts will appear after approved onboarding."
+              />
+            )}
+          </section>
+          {data?.today && (
+            <FutureEventsCard
+              user={user}
+              notify={notify}
+              today={data.today}
+              people={data.activePeople ?? []}
             />
           )}
-        </section>
+        </div>
         <PeopleStatusSection
           people={data?.activePeople ?? []}
           onProfileClick={(employeeId) => {
@@ -893,6 +904,14 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             expectedMinutes={Number(data?.settings?.expected_working_minutes) || 480}
           />
         </section>
+        {data?.today && (
+          <FutureEventsCard
+            user={user}
+            notify={notify}
+            today={data.today}
+            people={data?.activePeople ?? []}
+          />
+        )}
         {Boolean(data?.attendanceExceptions) && (
           <div className="notice notice-warning">
             <Clock3 size={18} />
@@ -1136,6 +1155,13 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
         onConfirmBreak={handleStartBreak}
         onConfirmCheckout={handleCheckoutConfirm}
       />
+      {data?.today && (
+        <FutureEventsCard
+          user={user}
+          notify={notify}
+          today={data.today}
+        />
+      )}
       <div className="overview-grid lower-grid">
         <section className="panel">
           <div className="panel-heading">

@@ -2639,6 +2639,49 @@ async function route(req, res, context, body, url) {
       `).all(),
     } };
   }
+  if (method === "GET" && path === "/api/events") {
+    requireUser(context);
+    const rows = db.prepare(`
+      SELECT id, title, description, event_date AS eventDate,
+             start_time AS startTime, end_time AS endTime, audience,
+             created_by AS createdBy, created_at AS createdAt
+      FROM company_events
+      ORDER BY event_date ASC, start_time ASC
+    `).all();
+    return { status: 200, body: rows };
+  }
+  if (method === "POST" && path === "/api/events") {
+    const user = requireRole(context, ["ceo", "team_lead"]);
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    const description = typeof body.description === "string" ? body.description.trim() : "";
+    const eventDate = typeof body.eventDate === "string" ? body.eventDate.trim() : "";
+    const startTime = typeof body.startTime === "string" ? body.startTime.trim() : "";
+    const endTime = typeof body.endTime === "string" ? body.endTime.trim() : "";
+    if (title.length < 2 || title.length > 120) fail(400, "Event title must be 2 to 120 characters.");
+    if (!validDate(eventDate)) fail(400, "Choose a valid event date.");
+    if (!/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(endTime)) fail(400, "Use HH:MM time format.");
+    const info = withTransaction(() => {
+      const inserted = db.prepare(`
+        INSERT INTO company_events (title, description, event_date, start_time, end_time, created_by)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(title, description.slice(0, 300), eventDate, startTime, endTime, user.user_id);
+      audit(user.user_id, "event.created", "company_event", Number(inserted.lastInsertRowid), { title, eventDate });
+      return inserted;
+    });
+    return { status: 201, body: { ok: true, id: Number(info.lastInsertRowid) } };
+  }
+  if (method === "DELETE" && path.startsWith("/api/events/")) {
+    const user = requireRole(context, ["ceo", "team_lead"]);
+    const id = Number(path.split("/").pop());
+    if (!Number.isInteger(id) || id <= 0) fail(400, "Invalid event ID.");
+    const existing = db.prepare("SELECT id, title FROM company_events WHERE id = ?").get(id);
+    if (!existing) fail(404, "Event not found.");
+    withTransaction(() => {
+      db.prepare("DELETE FROM company_events WHERE id = ?").run(id);
+      audit(user.user_id, "event.deleted", "company_event", id, { title: existing.title });
+    });
+    return { status: 200, body: { ok: true } };
+  }
   if (method === "GET" && path === "/api/company-holidays") {
     requireUser(context);
     return { status: 200, body: db.prepare(`

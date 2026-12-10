@@ -117,63 +117,90 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
         </label>
       </div>
       {user.role === "ceo" && (
-        <div className="team-admin-grid">
-          <form className="panel compact-form" onSubmit={createTeam}>
-            <div className="panel-heading">
-              <div>
-                <h2>Create a team</h2>
-                <p>Create the groups Team Leads will own</p>
+        <div className="dir-admin-grid">
+          <form className="panel dir-admin-card" onSubmit={createTeam}>
+            <div className="dir-admin-head">
+              <div className="dir-admin-title">
+                <span className="dir-admin-icon tone-blue">
+                  <Users size={18} />
+                </span>
+                <div>
+                  <h2>Create a team</h2>
+                  <p>Organize departments into groups led by Team Leads</p>
+                </div>
               </div>
-              <Users size={18} />
+              <span className="count-chip">{teams.length} teams</span>
             </div>
-            <div className="inline-form">
-              <input
-                required
-                minLength={2}
-                value={teamName}
-                onChange={(event) => setTeamName(event.target.value)}
-                placeholder="Team name"
-              />
-              <Button type="submit">Create team</Button>
+            <div className="dir-admin-fields">
+              <label className="dir-field">
+                <span>Team name</span>
+                <div className="dir-inline-action">
+                  <input
+                    required
+                    minLength={2}
+                    value={teamName}
+                    onChange={(event) => setTeamName(event.target.value)}
+                    placeholder="e.g. Platform Engineering"
+                  />
+                  <Button type="submit">Create team</Button>
+                </div>
+              </label>
             </div>
           </form>
-          <form className="panel compact-form" onSubmit={assign}>
-            <div className="panel-heading">
-              <div>
-                <h2>Assign access</h2>
-                <p>Assign a Team Lead or move a team member</p>
+
+          <form className="panel dir-admin-card" onSubmit={assign}>
+            <div className="dir-admin-head">
+              <div className="dir-admin-title">
+                <span className="dir-admin-icon tone-green">
+                  <ShieldCheck size={18} />
+                </span>
+                <div>
+                  <h2>Assign access</h2>
+                  <p>Appoint a Team Lead or transfer a member between teams</p>
+                </div>
               </div>
-              <ShieldCheck size={18} />
             </div>
-            <div className="assign-grid">
-              <select required value={selectedTeam} onChange={(event) => setSelectedTeam(event.target.value)}>
-                <option value="">Choose team</option>
-                {teams.map((team) => (
-                  <option key={team.id} value={team.id}>
-                    {team.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                required
-                value={selectedEmployee}
-                onChange={(event) => setSelectedEmployee(event.target.value)}
-              >
-                <option value="">Choose person</option>
-                {rows.map((person) => (
-                  <option key={person.id} value={person.id}>
-                    {person.name}
-                  </option>
-                ))}
-              </select>
-              <select value={role} onChange={(event) => setRole(event.target.value)}>
-                <option value="employee">Employee access</option>
-                <option value="team_lead">Team Lead access</option>
-                <option value="hr">HR access</option>
-              </select>
-              <Button type="submit" disabled={!teams.length || !rows.length}>
-                Assign
-              </Button>
+            <div className="dir-assign-fields">
+              <label className="dir-field">
+                <span>Team</span>
+                <select required value={selectedTeam} onChange={(event) => setSelectedTeam(event.target.value)}>
+                  <option value="">Choose team</option>
+                  {teams.map((team) => (
+                    <option key={team.id} value={team.id}>
+                      {team.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="dir-field">
+                <span>Person</span>
+                <select
+                  required
+                  value={selectedEmployee}
+                  onChange={(event) => setSelectedEmployee(event.target.value)}
+                >
+                  <option value="">Choose person</option>
+                  {rows.map((person) => (
+                    <option key={person.id} value={person.id}>
+                      {person.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="dir-field">
+                <span>Role access</span>
+                <select value={role} onChange={(event) => setRole(event.target.value)}>
+                  <option value="employee">Employee access</option>
+                  <option value="team_lead">Team Lead access</option>
+                  <option value="hr">HR access</option>
+                </select>
+              </label>
+              <div className="dir-field dir-field-submit">
+                <span>&nbsp;</span>
+                <Button type="submit" disabled={!teams.length || !rows.length}>
+                  Assign access
+                </Button>
+              </div>
             </div>
           </form>
         </div>

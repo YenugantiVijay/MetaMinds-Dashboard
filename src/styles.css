@@ -183,11 +183,13 @@ textarea:focus-visible {
   gap: 10px;
   padding: 0 0 14px;
 }
-.sidebar.sidebar-collapsed .brand {
+.sidebar.sidebar-collapsed .brand,
+.sidebar.sidebar-collapsed .brand-header-lockup {
   justify-content: center;
   gap: 0;
 }
 .sidebar.sidebar-collapsed .brand-copy,
+.sidebar.sidebar-collapsed .brand-text-stack,
 .sidebar.sidebar-collapsed .nav-caption,
 .sidebar.sidebar-collapsed .nav-item span,
 .sidebar.sidebar-collapsed .sidebar-action span {
@@ -10591,13 +10593,14 @@ pre,
   color: #0f172a;
 }
 .pa-grid-scroll {
-  overflow-x: auto;
+  overflow: hidden;
 }
 .pa-grid {
   display: grid;
-  grid-template-columns: 215px repeat(16, minmax(52px, 1fr));
-  gap: 6px;
-  min-width: 1020px;
+  grid-template-columns: 185px repeat(14, minmax(0, 1fr));
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
   align-items: center;
 }
 .pa-header-corner {
@@ -10679,8 +10682,8 @@ pre,
   grid-column: 2 / -1;
   position: relative;
   display: grid;
-  grid-template-columns: repeat(16, minmax(52px, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  gap: 5px;
   height: 54px;
   align-items: center;
 }
@@ -10765,4 +10768,350 @@ pre,
   font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
+}
+
+/* ==========================================================================
+   Overview Absences + Future Events Layout & Future Events Card (Image 2)
+   ========================================================================== */
+.overview-absences-events-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(320px, 1fr);
+  gap: 18px;
+  align-items: start;
+  margin-bottom: 20px;
+}
+.overview-absences-events-grid .pa-board-panel {
+  margin-bottom: 0;
+}
+@media (max-width: 1200px) {
+  .overview-absences-events-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.fe-panel {
+  padding: 20px;
+}
+.fe-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.fe-header h2 {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 700;
+  color: #0f172a;
+}
+.fe-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.fe-add-btn,
+.fe-view-all-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.fe-add-btn {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+.fe-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+.fe-add-form input {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  font-size: 13px;
+}
+.fe-add-row {
+  display: grid;
+  grid-template-columns: 1.2fr 0.8fr 0.8fr auto;
+  gap: 6px;
+}
+.fe-submit-btn {
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.fe-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.fe-card {
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+.fe-card.is-featured {
+  border-color: #facc15;
+  background: linear-gradient(135deg, #fde047, #facc15);
+  box-shadow: 0 8px 18px rgba(234, 179, 8, 0.22);
+}
+.fe-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.fe-card-top h3 {
+  margin: 0 0 3px;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: #0f172a;
+}
+.fe-card-top p {
+  margin: 0;
+  font-size: 12.5px;
+  color: #475569;
+  line-height: 1.4;
+}
+.fe-card.is-featured .fe-card-top p {
+  color: #1e293b;
+}
+.fe-card-top-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.fe-status-badge {
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.88);
+  color: #0f172a;
+  font-size: 11px;
+  font-weight: 700;
+}
+.fe-delete-btn {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.55);
+  color: #475569;
+  cursor: pointer;
+}
+.fe-delete-btn:hover {
+  color: #dc2626;
+  background: #fee2e2;
+}
+.fe-card-bottom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.fe-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  background: #e2e8f0;
+  color: #1e293b;
+  font-size: 12px;
+  font-weight: 600;
+}
+.fe-card.is-featured .fe-meta-pill {
+  background: rgba(255, 255, 255, 0.45);
+}
+.fe-avatars {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+}
+.fe-avatar-img {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid #ffffff;
+  margin-left: -8px;
+}
+.fe-avatar-img:first-child {
+  margin-left: 0;
+}
+.fe-avatar-more {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1.5px solid #e2e8f0;
+  margin-left: -8px;
+}
+.fe-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 26px 16px;
+  border-radius: 14px;
+  border: 1px dashed #cbd5e1;
+  color: #64748b;
+}
+.fe-empty strong {
+  color: #0f172a;
+  font-size: 14px;
+}
+.fe-empty p {
+  margin: 0;
+  font-size: 12.5px;
+}
+
+/* ==========================================================================
+   Leave Approvals & Directory Admin Cards (Images 1 & 4)
+   ========================================================================== */
+.leave-date-badge {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: #f1f5f9;
+  color: #1e293b;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.leave-reason-cell strong {
+  display: block;
+  font-size: 13px;
+  color: #0f172a;
+}
+.leave-reason-cell small {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.dir-admin-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr);
+  gap: 16px;
+  margin-bottom: 18px;
+}
+.dir-admin-card {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+}
+.dir-admin-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.dir-admin-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.dir-admin-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 10px;
+}
+.dir-admin-title h2 {
+  margin: 0 0 2px;
+  font-size: 17px;
+  font-weight: 750;
+  color: #0f172a;
+}
+.dir-admin-title p {
+  margin: 0;
+  font-size: 12.5px;
+  color: #64748b;
+}
+.dir-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dir-field span {
+  font-size: 12px;
+  font-weight: 650;
+  color: #475569;
+}
+.dir-field input,
+.dir-field select {
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  font-size: 13.5px;
+  color: #0f172a;
+}
+.dir-inline-action {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.dir-inline-action input {
+  flex: 1;
+  min-width: 0;
+}
+.dir-inline-action button,
+.dir-field-submit button {
+  height: 42px;
+  white-space: nowrap;
+}
+.dir-assign-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+@media (max-width: 1100px) {
+  .dir-admin-grid {
+    grid-template-columns: 1fr;
+  }
+  .dir-assign-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
