@@ -309,6 +309,18 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   assert.equal(login.status, 200);
   assert.equal(login.payload.user.role, "ceo");
   adminCsrf = login.payload.csrfToken;
+
+  const loopbackAliasJar = {};
+  const loopbackAliasSession = await request("/api/auth/me", { jar: loopbackAliasJar });
+  const loopbackAliasLogin = await request("/api/auth/login", {
+    jar: loopbackAliasJar,
+    csrf: loopbackAliasSession.payload.csrfToken,
+    method: "POST",
+    headers: { Origin: "http://127.0.0.1:5173" },
+    body: { identifier: "ceo@example.test", password: "Test-only CEO password 9876!" },
+  });
+  assert.equal(loopbackAliasLogin.status, 200, JSON.stringify(loopbackAliasLogin.payload));
+
   const ceoDashboard = await request("/api/dashboard", { jar: adminJar });
   assert.equal(ceoDashboard.payload.role, "ceo");
   assert.equal(ceoDashboard.payload.settings.scheduled_start, "10:00");
