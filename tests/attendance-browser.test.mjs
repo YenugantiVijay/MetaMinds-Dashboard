@@ -607,8 +607,8 @@ test("Scenario 11 — Auto checkout preserves attendance and collects pending wo
 test("Scenario 12 — Full-page profile editor and reason-only leave calendar work in browser", async () => {
   await page.reload();
   await page.waitForLoadState("networkidle");
-  const profileNav = page.locator(".side-nav button:has-text('My Profile')").first();
-  await profileNav.click();
+  await page.locator(".profile-trigger").click();
+  await page.locator(".profile-menu button:has-text('My account')").click();
   await page.getByRole("heading",{name:"My Profile",exact:true}).waitFor({state:"visible"});
   assert.equal(await page.locator(".workspace-panel:has-text('My account')").count(),0);
   assert.equal(await page.locator(".hub-tabbar").count(),0);
@@ -636,7 +636,8 @@ test("Scenario 12 — Full-page profile editor and reason-only leave calendar wo
   await page.reload();
   await page.waitForLoadState("networkidle");
   assert.equal(await page.locator(".profile-capsule-avatar").getAttribute("src"), headerSrc);
-  await page.locator(".side-nav button:has-text('My Profile')").first().click();
+  await page.locator(".profile-trigger").click();
+  await page.locator(".profile-menu button:has-text('My account')").click();
   await page.locator(".hub-heading-icon img.hub-heading-photo").waitFor({ state: "visible" });
   await page.getByRole("button", { name: "Remove" }).click();
   await page.locator(".hub-heading-icon img.hub-heading-photo").waitFor({ state: "hidden" });
