@@ -1693,6 +1693,8 @@ function employeeAttendanceDetail(user, employeeRowId, month) {
     today,
     previousEmployeeId: visible[visibleIndex - 1]?.id ?? null,
     nextEmployeeId: visible[visibleIndex + 1]?.id ?? null,
+    employeeIndex: visibleIndex + 1,
+    visibleEmployeeCount: visible.length,
     stats: { current: currentData.stats, previous: previousData.stats },
     days: currentData.days,
   };
