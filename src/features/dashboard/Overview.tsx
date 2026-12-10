@@ -42,6 +42,14 @@ export interface OverviewProps {
   onNavigate: (section: Section) => void;
 }
 
+function activePersonRole(person: NonNullable<Dashboard["activePeople"]>[number]) {
+  if (person.employmentType === "intern") return { key: "intern", label: "Intern" };
+  if (person.role === "team_lead") return { key: "team-lead", label: "Team Lead" };
+  if (person.role === "hr") return { key: "hr", label: "HR" };
+  if (person.role === "ceo") return { key: "ceo", label: "CEO" };
+  return { key: "employee", label: "Employee" };
+}
+
 interface OverviewChartsProps {
   data: Dashboard | null;
   chartPeriod: "daily" | "weekly" | "monthly";
@@ -415,18 +423,18 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
 
   if (loading && !data) return <LoadingState />;
 
-  if (user.role === "ceo") {
+  if (user.role === "ceo" || user.role === "hr") {
     return (
       <div className="page-content">
         <OverviewHero
           user={user}
           today={data?.today}
-          label="EXECUTIVE OVERVIEW"
+          label={user.role === "ceo" ? "EXECUTIVE OVERVIEW" : "HR OVERVIEW"}
           description="Your central view of people, attendance, and onboarding at MetaMinds Pvt. Ltd."
           action={
-            <Button variant="secondary" onClick={() => onNavigate("applications")}>
+            user.role === "ceo" ? <Button variant="secondary" onClick={() => onNavigate("applications")}>
               <FileCheck2 size={16} /> Review applications
-            </Button>
+            </Button> : undefined
           }
         />
         {!data?.emailConfigured && (
@@ -448,7 +456,27 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             detail={`${data?.interns ?? 0} active interns`}
             icon={<Users size={20} />}
             tone="tone-blue"
-          />
+            className="active-people-card"
+          >
+            <div className="active-person-capsules">
+              {(data?.activePeople ?? []).map((person) => {
+                const role = activePersonRole(person);
+                return (
+                  <span className={`active-person-capsule role-${role.key}`} key={person.id} title={`${person.name} · ${role.label}`}>
+                    <UserAvatar user={{ name: person.name, photoUrl: person.photoUrl }} className="active-person-avatar" />
+                    <span>{person.name}</span>
+                  </span>
+                );
+              })}
+            </div>
+            <div className="active-role-legend" aria-label="Active person role colours">
+              <span><i className="legend-role role-team-lead" />Team Lead</span>
+              <span><i className="legend-role role-employee" />Employee</span>
+              <span><i className="legend-role role-ceo" />CEO</span>
+              <span><i className="legend-role role-hr" />HR</span>
+              <span><i className="legend-role role-intern" />Intern</span>
+            </div>
+          </StatCard>
           <StatCard
             label="Present today"
             value={data?.present ?? 0}

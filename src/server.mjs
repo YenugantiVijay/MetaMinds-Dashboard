@@ -290,6 +290,12 @@ function requiredString(value, field, maxLength, minLength = 1) {
   return result;
 }
 
+function requiredPositiveInteger(value, field) {
+  const result = Number(value);
+  if (!Number.isSafeInteger(result) || result < 1) fail(400, `${field} is invalid.`);
+  return result;
+}
+
 function validDate(value, field) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) fail(400, `${field} must be a valid date.`);
   const date = new Date(`${value}T00:00:00.000Z`);
@@ -319,14 +325,18 @@ function decryptPayload(value) {
   return JSON.parse(Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8"));
 }
 
-function queueEmail(recipient, subject, text, html) {
-  if (!recipient || !smtpConfiguration().configured) return false;
-  db.prepare("INSERT INTO email_outbox(recipient, subject, encrypted_payload) VALUES (?, ?, ?)").run(
+function queueEmailMessage(recipient, subject, text, html) {
+  if (!recipient || !smtpConfiguration().configured) return null;
+  const result = db.prepare("INSERT INTO email_outbox(recipient, subject, encrypted_payload) VALUES (?, ?, ?)").run(
     recipient,
     subject,
     encryptPayload({ text, ...(html ? { html } : {}) }),
   );
-  return true;
+  return Number(result.lastInsertRowid);
+}
+
+function queueEmail(recipient, subject, text, html) {
+  return queueEmailMessage(recipient, subject, text, html) !== null;
 }
 
 function smtpTransport() {
@@ -345,27 +355,39 @@ async function drainOutbox() {
     for (const message of messages) {
       const claimed = db.prepare("UPDATE email_outbox SET status = 'sending', attempts = attempts + 1 WHERE id = ? AND status = 'pending'").run(message.id);
       if (claimed.changes !== 1) continue;
+      let payload;
       try {
-        const payload = decryptPayload(message.encrypted_payload);
+        payload = decryptPayload(message.encrypted_payload);
+      } catch (error) {
+        db.prepare("UPDATE email_outbox SET status = 'failed', last_error = ? WHERE id = ?")
+          .run(`Outbox payload could not be decrypted (${error.code ?? "DECRYPTION_FAILED"})`, message.id);
+        continue;
+      }
+      try {
         await transport.sendMail({
-          from: process.env.SMTP_FROM,
+          from: smtpConfiguration().from,
           to: message.recipient,
           subject: message.subject,
           text: payload.text,
           ...(payload.html ? { html: payload.html } : {}),
         });
         db.prepare("UPDATE email_outbox SET status = 'sent', sent_at = ?, last_error = NULL WHERE id = ?").run(timestamp(), message.id);
-      } catch {
-        db.prepare("UPDATE email_outbox SET status = CASE WHEN attempts >= 8 THEN 'failed' ELSE 'pending' END, last_error = 'SMTP delivery failed' WHERE id = ?").run(message.id);
+      } catch (error) {
+        const code = error && typeof error === "object" && typeof error.code === "string"
+          ? error.code
+          : "SMTP_DELIVERY_FAILED";
+        const safeCode = /^[A-Z0-9_]+$/.test(code) ? code : "SMTP_DELIVERY_FAILED";
+        db.prepare("UPDATE email_outbox SET status = CASE WHEN attempts >= 8 THEN 'failed' ELSE 'pending' END, last_error = ? WHERE id = ?")
+          .run(`SMTP delivery failed (${safeCode})`, message.id);
       }
     }
-  } catch {
-    // Outbox errors are retried on the next scheduled drain.
+  } catch (error) {
+    console.error("Email outbox drain failed", { error: error.code ?? "OUTBOX_ERROR" });
   } finally {
     try {
       transport?.close?.();
-    } catch {
-      // Ignore transport close errors.
+    } catch (error) {
+      console.error("SMTP transport close failed", { error: error.code ?? "SMTP_CLOSE_FAILED" });
     }
     drainingOutbox = false;
   }
@@ -378,7 +400,7 @@ function getEmployeeForUser(user) {
 }
 
 function canAccessEmployee(user, employeeId) {
-  if (user.role === "ceo") return true;
+  if (user.role === "ceo" || user.role === "hr") return true;
   if (user.role !== "team_lead" || user.employee_row_id === employeeId) return user.employee_row_id === employeeId;
   return Boolean(db.prepare(`
     SELECT 1
@@ -397,7 +419,7 @@ function listVisibleEmployees(user) {
     LEFT JOIN departments d ON d.id = e.department_id
     LEFT JOIN teams t ON t.id = e.team_id
   `;
-  if (user.role === "ceo") return db.prepare(`${select} ORDER BY e.full_name`).all();
+  if (user.role === "ceo" || user.role === "hr") return db.prepare(`${select} ORDER BY e.full_name`).all();
   if (user.role === "team_lead") {
     return db.prepare(`${select}
       JOIN team_members member ON member.employee_id = e.id
@@ -431,7 +453,7 @@ function buildDashboard(user, context) {
   const attendanceDayPolicy = evaluateAttendanceDayPolicy(today, holidaysMap);
   const expectedMinutes = attendancePolicyConfigured(settings) ? Number(settings.expected_working_minutes) : null;
   const attendancePercentMinutes = expectedMinutes ?? 0;
-  if (user.role === "ceo") {
+  if (user.role === "ceo" || user.role === "hr") {
     return {
       role: user.role,
       today,
@@ -440,6 +462,12 @@ function buildDashboard(user, context) {
       emailConfigured: smtpConfiguration().configured,
       employees: db.prepare("SELECT COUNT(*) AS value FROM employees e JOIN users u ON u.id = e.user_id WHERE u.active = 1").get().value,
       interns: db.prepare("SELECT COUNT(*) AS value FROM employees e JOIN users u ON u.id = e.user_id WHERE e.employment_type = 'intern' AND u.active = 1").get().value,
+      activePeople: db.prepare(`
+        SELECT e.id, e.full_name AS name, e.employee_id AS employeeId, u.role,
+               e.employment_type AS employmentType, e.photo_url AS photoUrl
+        FROM employees e JOIN users u ON u.id = e.user_id
+        WHERE u.active = 1 ORDER BY e.full_name
+      `).all(),
       present: db.prepare("SELECT COUNT(*) AS value FROM attendance_records WHERE attendance_date = ?").get(today).value,
       pendingApplications: db.prepare("SELECT COUNT(*) AS value FROM employee_applications WHERE status = 'pending'").get().value,
       pendingLeaves: db.prepare("SELECT COUNT(*) AS value FROM leave_requests WHERE status = 'pending'").get().value,
@@ -901,7 +929,7 @@ function getActiveInvitationById(id) {
   return invitation;
 }
 
-function createApplicationInvitation(body, context) {
+async function createApplicationInvitation(body, context) {
   const user = requireUser(context);
   requireRole(user, "ceo");
   rateLimit(context.req, `application-invites:${user.user_id}`, 30, 60 * 60 * 1000);
@@ -927,12 +955,25 @@ function createApplicationInvitation(body, context) {
       INSERT INTO application_invitations(email, full_name, token_hash, invited_by, expires_at)
       VALUES (?, ?, ?, ?, ?)
     `).run(email, fullName, hash(rawToken), user.user_id, expiresAt);
-    const emailQueued = queueEmail(email, emailContent.subject, emailContent.text, emailContent.html);
+    const emailMessageId = queueEmailMessage(email, emailContent.subject, emailContent.text, emailContent.html);
     audit(user.user_id, "application.invitation_created", "application_invitation", Number(result.lastInsertRowid));
-    return { id: Number(result.lastInsertRowid), email, fullName, expiresAt, emailQueued, invitationUrl: inviteUrl };
+    return { id: Number(result.lastInsertRowid), email, fullName, expiresAt, emailMessageId, invitationUrl: inviteUrl };
   });
-  if (created.emailQueued) void drainOutbox();
-  return { status: 201, body: created };
+  let emailQueued = false;
+  let emailError = "";
+  if (created.emailMessageId) {
+    await drainOutbox();
+    const message = db.prepare("SELECT status, last_error FROM email_outbox WHERE id = ?").get(created.emailMessageId);
+    emailQueued = message?.status === "sent";
+    if (!emailQueued) {
+      emailError = message?.last_error
+        || (message?.status === "pending" ? "Email is queued but delivery is still pending." : "SMTP delivery failed.");
+    }
+  } else {
+    emailError = smtpConfiguration().message;
+  }
+  const { emailMessageId, ...response } = created;
+  return { status: 201, body: { ...response, emailQueued, emailError } };
 }
 
 async function sendApplicationOtp(body, context) {
@@ -959,7 +1000,7 @@ async function sendApplicationOtp(body, context) {
     if (!transport) fail(503, mailConfiguration.message);
     try {
       await transport.sendMail({
-        from: process.env.SMTP_FROM,
+        from: mailConfiguration.from,
         to: contact,
         ...applicationOtpEmail({ name: verification.full_name, code, expiryMinutes: 10 }),
       });
@@ -1332,7 +1373,7 @@ function runAttendanceExceptions() {
 
 function attendanceRecordsFor(user, month) {
   if (!/^\d{4}-\d{2}$/.test(month)) fail(400, "Month must use YYYY-MM format.");
-  if (user.role === "ceo") {
+  if (user.role === "ceo" || user.role === "hr") {
     return db.prepare(`
       SELECT a.id, a.attendance_date AS date, e.employee_id AS employeeId, e.full_name AS name, a.check_in AS checkIn,
              a.check_out AS checkOut, a.worked_minutes AS workedMinutes, x.status AS exceptionStatus
@@ -1360,6 +1401,167 @@ function attendanceRecordsFor(user, month) {
     FROM attendance_records a LEFT JOIN attendance_exceptions x ON x.employee_id = a.employee_id AND x.attendance_date = a.attendance_date
     WHERE a.employee_id = ? AND substr(a.attendance_date, 1, 7) = ? ORDER BY a.attendance_date DESC
   `).all(employee.id, month);
+}
+
+function monthDateKeys(month) {
+  const match = /^(\d{4})-(\d{2})$/.exec(month);
+  if (!match) fail(400, "Month must use YYYY-MM format.");
+  const year = Number(match[1]);
+  const monthIndex = Number(match[2]) - 1;
+  if (monthIndex < 0 || monthIndex > 11) fail(400, "Month must use YYYY-MM format.");
+  const dates = [];
+  const cursor = new Date(Date.UTC(year, monthIndex, 1));
+  while (cursor.getUTCMonth() === monthIndex) {
+    dates.push(cursor.toISOString().slice(0, 10));
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return dates;
+}
+
+function previousMonth(month) {
+  const [year, monthNumber] = month.split("-").map(Number);
+  return new Date(Date.UTC(year, monthNumber - 2, 1)).toISOString().slice(0, 7);
+}
+
+function parseTimeMinutes(value) {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+
+function localTimeMinutes(value, zone) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone: zone,
+  }).formatToParts(date);
+  const hour = Number(parts.find((part) => part.type === "hour")?.value ?? 0);
+  const minute = Number(parts.find((part) => part.type === "minute")?.value ?? 0);
+  return hour * 60 + minute;
+}
+
+function attendanceMonthData(month, records, holidaysMap, zone, scheduledStart, scheduledEnd, expectedMinutes, today) {
+  const startMinutes = parseTimeMinutes(scheduledStart);
+  const endMinutes = parseTimeMinutes(scheduledEnd);
+  const recordMap = new Map(records.map((record) => [record.date, record]));
+  const stats = {
+    dayOff: 0,
+    lateClockIn: 0,
+    lateClockOut: 0,
+    noClockOut: 0,
+    offTimeQuotaMinutes: 0,
+    absent: 0,
+  };
+  const days = [];
+
+  for (const date of monthDateKeys(month)) {
+    const policy = evaluateAttendanceDayPolicy(date, holidaysMap);
+    const record = recordMap.get(date);
+    const checkInMinutes = localTimeMinutes(record?.check_in, zone);
+    const checkOutMinutes = localTimeMinutes(record?.check_out, zone);
+    const lateMinutes = checkInMinutes !== null && startMinutes !== null
+      ? Math.max(0, checkInMinutes - startMinutes)
+      : 0;
+    const overtimeMinutes = checkOutMinutes !== null && endMinutes !== null
+      ? Math.max(0, checkOutMinutes - endMinutes)
+      : 0;
+    const breakMinutes = Number(record?.break_minutes ?? 0);
+    let workedMinutesValue = record?.worked_minutes ?? null;
+    if (workedMinutesValue === null && record?.check_in && record?.check_out) {
+      workedMinutesValue = workedMinutes(record.check_in, record.check_out, breakMinutes);
+    }
+
+    if (!policy.isWorkingDay) stats.dayOff += 1;
+    if (policy.isWorkingDay && date <= today && !record) stats.absent += 1;
+    if (record && lateMinutes > 0) stats.lateClockIn += 1;
+    if (record && checkOutMinutes !== null && endMinutes !== null && checkOutMinutes > endMinutes) {
+      stats.lateClockOut += 1;
+      stats.offTimeQuotaMinutes += overtimeMinutes;
+    }
+    if (record && !record.check_out) stats.noClockOut += 1;
+
+    let status = "upcoming";
+    if (!policy.isWorkingDay) status = "day_off";
+    else if (date <= today && !record) status = "absent";
+    else if (record && !record.check_out) status = "no_clock_out";
+    else if (record && (lateMinutes > 0 || overtimeMinutes > 0)) status = "late";
+    else if (record) status = "present";
+
+    days.push({
+      date,
+      status,
+      policyReason: policy.reason,
+      holidayName: policy.holidayName,
+      clockIn: record?.check_in ?? null,
+      clockOut: record?.check_out ?? null,
+      durationMinutes: workedMinutesValue,
+      timeline: {
+        workingMinutes: Math.max(0, workedMinutesValue ?? 0),
+        breakMinutes,
+        overtimeMinutes,
+        lateMinutes,
+        dayOffMinutes: policy.isWorkingDay ? 0 : expectedMinutes,
+      },
+    });
+  }
+
+  return { stats, days };
+}
+
+function employeeAttendanceDetail(user, employeeRowId, month) {
+  if (!/^\d{4}-\d{2}$/.test(month)) fail(400, "Month must use YYYY-MM format.");
+  if (!canAccessEmployee(user, employeeRowId)) fail(403, "This employee is outside your authorized attendance view.");
+  const visible = listVisibleEmployees(user);
+  const visibleIndex = visible.findIndex((employee) => employee.id === employeeRowId);
+  if (visibleIndex < 0) fail(403, "This employee is outside your authorized attendance view.");
+  const employee = db.prepare(`
+    SELECT e.id, e.employee_id AS employeeId, e.full_name AS name, u.role,
+           e.employment_type AS employmentType, e.position, d.name AS department,
+           t.name AS team, e.photo_url AS photoUrl, p.phone
+    FROM employees e JOIN users u ON u.id = e.user_id
+    LEFT JOIN departments d ON d.id = e.department_id
+    LEFT JOIN teams t ON t.id = e.team_id
+    LEFT JOIN employee_self_profiles p ON p.employee_id = e.id
+    WHERE e.id = ?
+  `).get(employeeRowId);
+  if (!employee) fail(404, "Employee not found.");
+
+  const settings = settingsObject();
+  const zone = settings.timezone || "Asia/Kolkata";
+  const scheduledStart = settings.scheduled_start || "10:00";
+  const scheduledEnd = settings.scheduled_end || "18:00";
+  const expectedMinutes = attendancePolicyConfigured(settings)
+    ? Number(settings.expected_working_minutes)
+    : 480;
+  const today = currentDateInZone(zone);
+  const holidaysMap = getCompanyHolidaysMap();
+  const records = db.prepare(`
+    SELECT attendance_date AS date, check_in, check_out, worked_minutes, break_minutes
+    FROM attendance_records WHERE employee_id = ? AND substr(attendance_date, 1, 7) = ?
+  `).all(employeeRowId, month);
+  const previous = previousMonth(month);
+  const previousRecords = db.prepare(`
+    SELECT attendance_date AS date, check_in, check_out, worked_minutes, break_minutes
+    FROM attendance_records WHERE employee_id = ? AND substr(attendance_date, 1, 7) = ?
+  `).all(employeeRowId, previous);
+  const currentData = attendanceMonthData(month, records, holidaysMap, zone, scheduledStart, scheduledEnd, expectedMinutes, today);
+  const previousData = attendanceMonthData(previous, previousRecords, holidaysMap, zone, scheduledStart, scheduledEnd, expectedMinutes, today);
+
+  return {
+    employee,
+    timezone: zone,
+    scheduledStart,
+    scheduledEnd,
+    month,
+    today,
+    previousEmployeeId: visible[visibleIndex - 1]?.id ?? null,
+    nextEmployeeId: visible[visibleIndex + 1]?.id ?? null,
+    stats: { current: currentData.stats, previous: previousData.stats },
+    days: currentData.days,
+  };
 }
 
 async function route(req, res, context, body, url) {
@@ -1406,12 +1608,13 @@ async function route(req, res, context, body, url) {
   if (method === "POST" && invitationRevokeMatch) {
     const user = requireUser(context);
     requireRole(user, "ceo");
+    const invitationId = requiredPositiveInteger(invitationRevokeMatch[1], "Invitation ID");
     const result = db.prepare(`
       UPDATE application_invitations SET revoked_at = ?
       WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL
-    `).run(timestamp(), Number(invitationRevokeMatch[1]));
+    `).run(timestamp(), invitationId);
     if (result.changes !== 1) fail(409, "This invitation is already used, expired, or revoked.");
-    audit(user.user_id, "application.invitation_revoked", "application_invitation", Number(invitationRevokeMatch[1]));
+    audit(user.user_id, "application.invitation_revoked", "application_invitation", invitationId);
     return { status: 200, body: { ok: true } };
   }
   if (method === "POST" && path === "/api/auth/login") {
@@ -1582,7 +1785,7 @@ async function route(req, res, context, body, url) {
   if (method === "GET" && applicationDocumentMatch) {
     const user = requireUser(context);
     requireRole(user, "ceo");
-    const applicationId = Number(applicationDocumentMatch[1]);
+    const applicationId = requiredPositiveInteger(applicationDocumentMatch[1], "Application ID");
     const docType = applicationDocumentMatch[2];
     if (!REQUIRED_APPLICATION_DOCUMENTS.some((item) => item.key === docType)) {
       fail(404, "Document type not found.");
@@ -1612,7 +1815,7 @@ async function route(req, res, context, body, url) {
   const applicationAction = path.match(/^\/api\/applications\/(\d+)\/(approve|reject)$/);
   if (method === "POST" && applicationAction) {
     const user = requireUser(context);
-    const id = Number(applicationAction[1]);
+    const id = requiredPositiveInteger(applicationAction[1], "Application ID");
     if (applicationAction[2] === "approve") {
       const result = approveApplication(user, id);
       void drainOutbox();
@@ -1624,8 +1827,21 @@ async function route(req, res, context, body, url) {
   }
   if (method === "GET" && path === "/api/employees") {
     const user = requireUser(context);
-    if (!["ceo", "team_lead", "employee"].includes(user.role)) fail(403, "Not authorized.");
+    if (!["ceo", "hr", "team_lead", "employee"].includes(user.role)) fail(403, "Not authorized.");
     return { status: 200, body: listVisibleEmployees(user) };
+  }
+  const employeeAttendanceMatch = path.match(/^\/api\/employees\/(\d+)\/attendance$/);
+  if (method === "GET" && employeeAttendanceMatch) {
+    const user = requireUser(context);
+    const employeeRowId = requiredPositiveInteger(employeeAttendanceMatch[1], "Employee ID");
+    return {
+      status: 200,
+      body: employeeAttendanceDetail(
+        user,
+        employeeRowId,
+        url.searchParams.get("month") || currentDateInZone().slice(0, 7),
+      ),
+    };
   }
   if (method === "GET" && path === "/api/skills-map") {
     const user = requireUser(context);
@@ -1715,8 +1931,9 @@ async function route(req, res, context, body, url) {
   const correctionAction = path.match(/^\/api\/attendance\/corrections\/(\d+)\/(approve|reject)$/);
   if (method === "POST" && correctionAction) {
     const user = requireUser(context);
-    requireRole(user, "ceo", "team_lead");
-    const correction = db.prepare(`SELECT c.*, r.employee_id, r.check_in, r.check_out, r.break_minutes, r.attendance_date FROM attendance_corrections c JOIN attendance_records r ON r.id = c.attendance_record_id WHERE c.id = ? AND c.status = 'pending'`).get(Number(correctionAction[1]));
+    requireRole(user, "ceo", "hr", "team_lead");
+    const correctionId = requiredPositiveInteger(correctionAction[1], "Correction ID");
+    const correction = db.prepare(`SELECT c.*, r.employee_id, r.check_in, r.check_out, r.break_minutes, r.attendance_date FROM attendance_corrections c JOIN attendance_records r ON r.id = c.attendance_record_id WHERE c.id = ? AND c.status = 'pending'`).get(correctionId);
     if (!correction) fail(404, "Pending correction request not found.");
     if (correction.requested_by === user.user_id) fail(403, "You cannot review your own correction request.");
     if (!canAccessEmployee(user, correction.employee_id)) fail(403, "This employee is outside your assigned team.");
@@ -1976,7 +2193,7 @@ async function route(req, res, context, body, url) {
   }
   if (method === "GET" && path === "/api/attendance/auto-reports") {
     const user = requireUser(context);
-    const visibleIds = user.role === "ceo" ? null : listVisibleEmployees(user).map((employee) => employee.id);
+    const visibleIds = user.role === "ceo" || user.role === "hr" ? null : listVisibleEmployees(user).map((employee) => employee.id);
     if (visibleIds && !visibleIds.length) return { status: 200, body: [] };
     const placeholders = visibleIds ? visibleIds.map(() => "?").join(",") : "";
     const scope = visibleIds ? `AND r.employee_id IN (${placeholders})` : "";
@@ -2020,7 +2237,7 @@ async function route(req, res, context, body, url) {
       return { status: 200, body: reports };
     }
 
-    if (user.role === "ceo") {
+    if (user.role === "ceo" || user.role === "hr") {
       let sql = `
         SELECT r.id, r.employee_id AS employeeId, r.attendance_record_id AS attendanceRecordId,
                r.work_date AS workDate, r.work_summary AS workSummary,
@@ -2130,7 +2347,7 @@ async function route(req, res, context, body, url) {
   }
   if (method === "GET" && path === "/api/leave") {
     const user = requireUser(context);
-    if (user.role === "ceo") {
+    if (user.role === "ceo" || user.role === "hr") {
       return { status: 200, body: db.prepare(`
         SELECT lr.id, lr.employee_id AS employeeRowId, e.full_name AS name, e.employee_id AS employeeId,
                lt.name AS leaveType, lr.start_date AS startDate, lr.end_date AS endDate, lr.reason, lr.status,
@@ -2168,7 +2385,8 @@ async function route(req, res, context, body, url) {
   if (method === "POST" && leaveAction) {
     const user = requireUser(context);
     requireRole(user, "ceo", "team_lead");
-    const request = db.prepare("SELECT * FROM leave_requests WHERE id = ? AND status = 'pending'").get(Number(leaveAction[1]));
+    const requestId = requiredPositiveInteger(leaveAction[1], "Leave request ID");
+    const request = db.prepare("SELECT * FROM leave_requests WHERE id = ? AND status = 'pending'").get(requestId);
     if (!request) fail(404, "Pending leave request not found.");
     if (user.employee_row_id === request.employee_id) fail(403, "You cannot approve your own leave request.");
     if (!canAccessEmployee(user, request.employee_id)) fail(403, "This employee is outside your assigned team.");
@@ -2297,7 +2515,7 @@ async function route(req, res, context, body, url) {
         rows.push({ id: Number(row.lastInsertRowid), holidayDate: date });
         audit(user.user_id, "company_holiday.declared", "company_holiday", row.lastInsertRowid);
       }
-      for (const person of db.prepare("SELECT id FROM users WHERE active = 1 AND role IN ('employee','team_lead')").all()) {
+      for (const person of db.prepare("SELECT id FROM users WHERE active = 1 AND role IN ('employee','hr','team_lead')").all()) {
         notifyUser(person.id, "holiday", "Company day off declared",
           `${name}: ${startDate}${endDate !== startDate ? " to " + endDate : ""}. ${note}`.trim());
       }
@@ -2309,7 +2527,7 @@ async function route(req, res, context, body, url) {
   if (method === "POST" && path === "/api/company-holidays/reschedule") {
     const user = requireUser(context);
     requireRole(user, "ceo");
-    const id = Number(body.id);
+    const id = requiredPositiveInteger(body.id, "Notification ID");
     if (!Number.isSafeInteger(id) || id <= 0) fail(400, "A valid holiday is required.");
     const existing = db.prepare("SELECT * FROM company_holidays WHERE id = ?").get(id);
     if (!existing) fail(404, "Holiday not found.");
@@ -2333,7 +2551,7 @@ async function route(req, res, context, body, url) {
           note=?, revised_at=? WHERE id=?
       `).run(nextDate,nextName,sourceUrl || existing.source_url,note || null,timestamp(),id);
       audit(user.user_id,"company_holiday.rescheduled","company_holiday",id);
-      for (const person of db.prepare("SELECT id FROM users WHERE active=1 AND role IN ('employee','team_lead')").all()) {
+      for (const person of db.prepare("SELECT id FROM users WHERE active=1 AND role IN ('employee','hr','team_lead')").all()) {
         notifyUser(person.id,"holiday","Company holiday date updated",
           `${nextName}: moved from ${existing.holiday_date} to ${nextDate}.`);
       }
@@ -2343,7 +2561,7 @@ async function route(req, res, context, body, url) {
   if (method === "POST" && path === "/api/company-holidays/remove") {
     const user = requireUser(context);
     requireRole(user, "ceo");
-    const id = Number(body.id);
+    const id = requiredPositiveInteger(body.id, "Holiday ID");
     if (!Number.isSafeInteger(id) || id <= 0) fail(400, "A valid holiday ID is required.");
     const holiday = db.prepare("SELECT id,holiday_date,name,kind FROM company_holidays WHERE id = ?").get(id);
     if (!holiday) fail(404, "Company holiday not found.");
@@ -2405,10 +2623,10 @@ async function route(req, res, context, body, url) {
   if (method === "POST" && path === "/api/teams/assign") {
     const user = requireUser(context);
     requireRole(user, "ceo");
-    const teamId = Number(body.teamId);
-    const employeeId = Number(body.employeeId);
+    const teamId = requiredPositiveInteger(body.teamId, "Team ID");
+    const employeeId = requiredPositiveInteger(body.employeeId, "Employee ID");
     const role = body.role;
-    if (!["team_lead", "employee"].includes(role)) fail(400, "Role must be Team Lead or employee.");
+    if (!["hr", "team_lead", "employee"].includes(role)) fail(400, "Role must be HR, Team Lead, or employee.");
     if (!db.prepare("SELECT id FROM teams WHERE id = ?").get(teamId) || !db.prepare("SELECT id FROM employees WHERE id = ?").get(employeeId)) fail(404, "Team or employee not found.");
     const targetAccount = db.prepare("SELECT u.id AS user_id, u.role FROM employees e JOIN users u ON u.id = e.user_id WHERE e.id = ?").get(employeeId);
     if (targetAccount?.role === "ceo") fail(400, "Cannot reassign or downgrade the CEO account via team assignment.");
@@ -2483,7 +2701,7 @@ async function route(req, res, context, body, url) {
       if (dueDate < today) fail(400, "Task due date must be today or later.");
       const priority = body.priority;
       if (!["low", "normal", "high", "urgent"].includes(priority)) fail(400, "Choose a valid task priority.");
-      const assigneeId = Number(body.assigneeId);
+      const assigneeId = requiredPositiveInteger(body.assigneeId, "Assignee ID");
       if (!Number.isSafeInteger(assigneeId) || assigneeId < 1) fail(400, "Choose a team member.");
       const team = db.prepare(`SELECT team_id AS teamId FROM team_members WHERE employee_id = ?`).get(user.employee_row_id);
       if (!team) fail(403, "A CEO must assign you to a team before you can assign work.");
@@ -2511,7 +2729,8 @@ async function route(req, res, context, body, url) {
     requireRole(user, "ceo", "team_lead", "employee");
     const status = body.status;
     if (!["assigned", "in_progress", "blocked", "completed"].includes(status)) fail(400, "Choose a valid task status.");
-    const task = db.prepare("SELECT id, team_id AS teamId, assigned_to AS assigneeId, title FROM team_tasks WHERE id = ?").get(Number(taskStatusAction[1]));
+    const taskId = requiredPositiveInteger(taskStatusAction[1], "Task ID");
+    const task = db.prepare("SELECT id, team_id AS teamId, assigned_to AS assigneeId, title FROM team_tasks WHERE id = ?").get(taskId);
     if (!task) fail(404, "Task not found.");
     if (user.role === "employee") {
       const employee = getEmployeeForUser(user);
@@ -2784,8 +3003,7 @@ async function route(req, res, context, body, url) {
   }
   if (method === "POST" && path === "/api/notifications/read") {
     const user = requireUser(context);
-    const id = Number(body.id);
-    if (!Number.isInteger(id)) fail(400, "Notification ID is invalid.");
+    const id = requiredPositiveInteger(body.id, "Notification ID");
     db.prepare("UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ?").run(timestamp(), id, user.user_id);
     return { status: 200, body: { ok: true } };
   }

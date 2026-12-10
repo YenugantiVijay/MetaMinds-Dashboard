@@ -71,6 +71,9 @@ export function evaluateAttendanceDayPolicy(dateStr, holidaysSource = new Map())
     throw new Error("Date must use YYYY-MM-DD format.");
   }
   const d = new Date(`${dateStr}T12:00:00Z`);
+  if (!Number.isFinite(d.getTime()) || d.toISOString().slice(0, 10) !== dateStr) {
+    throw new Error("Date must be a valid calendar date.");
+  }
   const dayOfWeek = d.getUTCDay(); // 0 = Sunday, 1 = Monday, ..., 6 = Saturday
 
   // 1. Sunday check

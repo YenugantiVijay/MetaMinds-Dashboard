@@ -1,4 +1,4 @@
-export type UserRole = "ceo" | "team_lead" | "employee";
+export type UserRole = "ceo" | "hr" | "team_lead" | "employee";
 
 export type EmploymentType = "employee" | "intern";
 
@@ -153,6 +153,14 @@ export type Dashboard = {
   emailConfigured?: boolean;
   employees?: number;
   interns?: number;
+  activePeople?: Array<{
+    id: number;
+    name: string;
+    employeeId: string;
+    role: string;
+    employmentType: EmploymentType;
+    photoUrl?: string | null;
+  }>;
   present?: number;
   pendingApplications?: number;
   attendanceExceptions?: number;

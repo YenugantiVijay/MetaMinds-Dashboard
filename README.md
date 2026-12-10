@@ -28,7 +28,7 @@ PHP 8.3 and Node.js 26 were present, but Composer, MySQL, and a PHP SQLite drive
 
 This build covers the main onboarding and basic people workflows; it does **not** satisfy every acceptance criterion in the supplied brief. In particular:
 
-- Candidate invitations currently use the CEO account because the portal does not yet have a separate HR role. The company website's Employees navigation must link to the hosted portal login URL.
+- Candidate invitations remain CEO-only. The portal now has a separate HR role for people-directory and attendance review; HR does not receive CEO-only application, settings, payroll, or audit permissions. The company website's Employees navigation must link to the hosted portal login URL.
 - Storage is local SQLite via Node's `node:sqlite` module. It is suitable for a single-instance development setup, not a multi-instance HR production deployment. A reviewed MySQL adapter and a data migration plan are still required.
 - Invited candidates upload required 10th, Intermediate, highest education, PAN and Aadhaar documents. They are encrypted in the private local SQLite database and only the CEO can inspect them. Define a retention and deletion policy, and complete an independent privacy/security review before using real identity documents in production.
 - Paid leave requests and balances remain blocked until `ANNUAL_PAID_LEAVE_DAYS` is configured from an approved company policy. Unpaid leave requests can still use the approval workflow. The annual entitlement is never guessed or silently defaulted.

@@ -13,6 +13,38 @@ const [{ db }, { hashPassword, makeCompanyEmployeeId }] = await Promise.all([
   import("../src/domain.mjs"),
 ]);
 
+const preservedTables = new Set([
+  "schema_migrations",
+  "company_settings",
+  "company_holidays",
+  "calendar_observances",
+  "attendance_automation_policy",
+]);
+
+db.exec("PRAGMA foreign_keys=OFF");
+try {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const tables = db.prepare(`
+      SELECT name FROM sqlite_master
+      WHERE type='table' AND name NOT LIKE 'sqlite_%'
+      ORDER BY name
+    `).all();
+    for (const { name } of tables) {
+      if (!preservedTables.has(name)) db.prepare(`DELETE FROM "${name}"`).run();
+    }
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'").get()) {
+      db.exec("DELETE FROM sqlite_sequence");
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+} finally {
+  db.exec("PRAGMA foreign_keys=ON");
+}
+
 const year = new Date().getFullYear();
 const accounts = [
   { role: "ceo", label: "CEO", name: "Demo CEO", email: "ceo@demo.local", password: "CeoDemo@1234" },
