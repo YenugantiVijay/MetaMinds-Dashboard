@@ -49,10 +49,12 @@ const year = new Date().getFullYear();
 const accounts = [
   { role: "ceo", label: "CEO", name: "Demo CEO", email: "ceo@demo.local", password: "CeoDemo@1234" },
   { role: "team_lead", label: "Team Lead", name: "Demo Team Lead", email: "lead@demo.local", password: "LeadDemo@1234", employeeId: makeCompanyEmployeeId(year, "9001"), position: "Engineering Team Lead" },
+  { role: "team_lead", label: "Team Lead 2", name: "Demo Product Lead", email: "lead2@demo.local", password: "LeadTwoDemo@1234", employeeId: makeCompanyEmployeeId(year, "9003"), position: "Product Team Lead" },
   { role: "employee", label: "Employee", name: "Demo Employee", email: "employee@demo.local", password: "EmployeeDemo@1234", employeeId: makeCompanyEmployeeId(year, "9002"), position: "Software Engineer" },
 ];
 
 const demoMembers = [
+  { name: "Demo Employee", email: "employee@demo.local", phone: "+91 98765 41000", position: "Software Engineer", employeeId: makeCompanyEmployeeId(year, "9002"), active: 1, checkIn: "09:45", checkOut: "18:15", breakMinutes: 30 },
   { name: "Aarav Mehta", email: "aarav.demo@demo.local", phone: "+91 98765 41001", position: "Frontend Engineer", employeeId: makeCompanyEmployeeId(year, "9101"), active: 1, checkIn: "09:10", checkOut: "18:20", breakMinutes: 30 },
   { name: "Maya Rao", email: "maya.demo@demo.local", phone: "+91 98765 41002", position: "Backend Engineer", employeeId: makeCompanyEmployeeId(year, "9102"), active: 1, checkIn: "10:20", checkOut: "18:05", breakMinutes: 25 },
   { name: "Ravi Kumar", email: "ravi.demo@demo.local", phone: "+91 98765 41003", position: "QA Engineer", employeeId: makeCompanyEmployeeId(year, "9103"), active: 1, leaveType: "Sick leave", leaveStatus: "approved" },
@@ -62,7 +64,6 @@ const demoMembers = [
   { name: "Rahul Verma", email: "rahul.demo@demo.local", phone: "+91 98765 41007", position: "DevOps Engineer", employeeId: makeCompanyEmployeeId(year, "9107"), active: 1, leaveType: "Annual leave", leaveStatus: "approved" },
   { name: "Priya Nair", email: "priya.demo@demo.local", phone: "+91 98765 41008", position: "Business Analyst", employeeId: makeCompanyEmployeeId(year, "9108"), active: 1, checkIn: "10:05", checkOut: "18:25", breakMinutes: 20 },
   { name: "Arjun Singh", email: "arjun.demo@demo.local", phone: "+91 98765 41009", position: "Content Strategist", employeeId: makeCompanyEmployeeId(year, "9109"), active: 1, leaveType: "Unpaid leave", leaveStatus: "pending" },
-  { name: "Kavya Iyer", email: "kavya.demo@demo.local", phone: "+91 98765 41010", position: "HR Coordinator", employeeId: makeCompanyEmployeeId(year, "9110"), active: 1, checkIn: "09:55", checkOut: "18:00", breakMinutes: 35 },
 ];
 
 try {
