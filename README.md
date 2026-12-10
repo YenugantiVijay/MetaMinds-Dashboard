@@ -9,7 +9,7 @@ PHP 8.3 and Node.js 26 were present, but Composer, MySQL, and a PHP SQLite drive
 ## Implemented
 
 - Responsive employee portal with CEO, Team Lead, employee, and intern-facing navigation; employment category is stored separately from account role. The supplied MetaMinds Pvt. Ltd. logo and correct company name appear across the portal's public and signed-in brand surfaces.
-- Server-side authentication with scrypt password hashes, email authentication codes after password validation, expiring HttpOnly session cookies, CSRF tokens, login throttling, logout, account activation, and one-time password-reset links. Sign-in codes are single-use and expire after 24 hours; portal sessions expire after 8 hours.
+- Server-side authentication with scrypt password hashes, email or employee-ID/password sign-in, expiring HttpOnly session cookies, CSRF tokens, login throttling, logout, account activation, and one-time password-reset links. Portal sessions expire after 8 hours.
 - Invitation-only employee/intern application flow. The CEO creates a candidate invitation after an interview; candidates need the one-time, seven-day link and must verify its invited email before submitting. Public visitors can sign in but cannot start registration.
 - CEO-only application review. Employee records and IDs are created transactionally after approval; an approved applicant can then sign in using the password created during application. Approval and employee ID assignment do not depend on SMTP. If SMTP is unavailable, the decision can still be recorded and the assigned ID is available to the CEO, but email updates are not sent. Applicant access roles cannot be set in the public form.
 - Applicants receive an opaque, high-entropy `MM-APP-...` reference for status checks. A separate collision-checked employee ID in the `MM-YYYY-NNNN` format is assigned only after CEO approval. Invitation, application receipt, and approval messages use branded HTML and plain-text SMTP templates.
@@ -58,9 +58,15 @@ The setup command asks for the first CEO/MD email and accepts the password witho
 
 ## Local demo accounts
 
-To explore CEO, Team Lead, and employee views without changing your normal database, run `npm run demo:setup` in a terminal. Enter three distinct email addresses whose inboxes you can access; sign-in codes will be sent to those addresses. The command generates strong passwords and prints each account's email, password, and employee ID (for the two employee roles). Save the passwords when shown.
+To explore CEO, Team Lead, and employee views without changing your normal database, run `npm run demo:setup`. It creates these local-only credentials in the separate `.meta-minds-demo` database:
 
-Configure SMTP in `.env` so the three inboxes can receive sign-in codes, then run `npm run demo` and open `http://localhost:5173`. Sign in separately with each account to see the role-specific portal. The demo uses the isolated `.meta-minds-demo` database and is not seeded into the normal or production database. Do not deploy this local demo database.
+| Portal | Email / ID | Password |
+| --- | --- | --- |
+| CEO | `ceo@demo.local` | `CeoDemo@1234` |
+| Team Lead | `MM-2026-9001` or `lead@demo.local` | `LeadDemo@1234` |
+| Employee | `MM-2026-9002` or `employee@demo.local` | `EmployeeDemo@1234` |
+
+Then run `npm run demo` and open `http://localhost:5173`. Sign in separately with each account to see the role-specific portal. These simple credentials work only in the isolated local demo database; they are never seeded into the normal or production database. Do not deploy this local demo database.
 
 To invite a candidate, sign in with the CEO account, open **Applications**, select **Invite candidate**, enter the interviewed candidate's name and email, and create the invitation. If SMTP is configured, the portal queues an email; otherwise copy the displayed one-time link and send it yourself. The candidate uses that link to register. You can revoke an unused link from the invitations list.
 
@@ -84,7 +90,7 @@ See [.env.example](./.env.example). Important variables:
 
 For Gmail, use `smtp.gmail.com`, port `465`, `SMTP_SECURE=true`, and your Gmail address for both `SMTP_USER` and `SMTP_FROM`. Create a Google App Password with 2-Step Verification enabled and set it as `SMTP_PASSWORD`; do not use your normal Google password or commit the `.env` file. Spaces in the grouped App Password are ignored. After configuring it, run `npm run check:smtp` to verify the connection and authentication without sending a message, then restart `npm run dev`. The server's health endpoint and email-verification screen report missing SMTP settings without exposing credentials.
 
-Application email OTPs are six characters, contain letters and digits, expire after 10 minutes, and are limited to five verification attempts. Employee, Team Lead, and CEO sign-ins also require an email authentication code after a valid password; each code is single-use, tied to that sign-in attempt, expires after 24 hours, and allows five verification attempts. Sign-in codes are delivered to the account's work email, so valid SMTP configuration is required before employees can access the portal. If SMTP is unavailable, sign-in fails closed and reports that email verification cannot be delivered. The application password is activated only after CEO approval. The “Email JS” request is implemented as server-rendered JavaScript Nodemailer templates over SMTP, rather than a browser-side EmailJS integration, so SMTP credentials are not exposed to applicants.
+Application email OTPs are six characters, contain letters and digits, expire after 10 minutes, and are limited to five verification attempts. SMTP is required for application email verification and password reset, but not for sign-in. The application password is activated only after CEO approval. The “Email JS” request is implemented as server-rendered JavaScript Nodemailer templates over SMTP, rather than a browser-side EmailJS integration, so SMTP credentials are not exposed to applicants.
 
 ## Full local data reset
 

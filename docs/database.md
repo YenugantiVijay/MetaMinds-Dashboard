@@ -35,11 +35,9 @@ erDiagram
 
 Candidate registration is invitation-only. `application_invitations` stores token hashes, invited emails, expiry and use/revocation state; verification sessions and applications reference the invitation that authorized them. Candidate documents are encrypted before they are stored in `application_documents`. Payroll tables do not mean payroll is enabled.
 
-The `login_authentication_challenges` table stores short-lived sign-in challenge records (24-hour expiry). Both the challenge token and emailed code are stored only as SHA-256 hashes, with an attempt count and consumed time.
-
 ## Tables in the initial schema
 
-- **Identity and onboarding:** `users`, `employees`, `employee_applications`, `application_documents`, `employee_emergency_contacts`, `employee_referrals`, `employee_id_sequences`, `activation_tokens`, `password_reset_tokens`, `login_authentication_challenges`, `sessions`.
+- **Identity and onboarding:** `users`, `employees`, `employee_applications`, `application_documents`, `employee_emergency_contacts`, `employee_referrals`, `employee_id_sequences`, `activation_tokens`, `password_reset_tokens`, `sessions`.
 - **Organization and access grouping:** `departments`, `teams`, `team_members`. Current application roles are constrained on the user record (`ceo`, `team_lead`, `employee`); public registration cannot choose a role.
 - **Attendance:** `attendance_records`, `attendance_exceptions`, `attendance_corrections`, `company_holidays`.
 - **Leave:** `leave_types`, `leave_requests`, `leave_approvals`, `leave_balances`.

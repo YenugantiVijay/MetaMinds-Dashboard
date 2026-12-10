@@ -19,7 +19,7 @@ import {
   verifyPassword,
   workedMinutes,
 } from "./domain.mjs";
-import { applicationApprovedEmail, applicationInviteEmail, applicationOtpEmail, applicationSubmittedEmail, loginAuthenticationEmail } from "./email-templates.mjs";
+import { applicationApprovedEmail, applicationInviteEmail, applicationOtpEmail, applicationSubmittedEmail } from "./email-templates.mjs";
 import { runAttendanceAutomation, ATTENDANCE_TARGET_MINUTES, ATTENDANCE_WARNING_ELAPSED_MINUTES, ATTENDANCE_MAX_ELAPSED_MINUTES } from "./attendance-automation.mjs";
 import { employeeSelfService } from "./hr-self-service.mjs";
 
@@ -1412,68 +1412,9 @@ async function route(req, res, context, body, url) {
     if (!user.active || !user.password_hash || !verifyPassword(password, user.password_hash)) {
       fail(401, "Email/employee ID or password is incorrect.");
     }
-    const mailConfiguration = smtpConfiguration();
-    if (!mailConfiguration.configured) fail(503, `Sign-in verification is unavailable. ${mailConfiguration.message}`);
-    rateLimit(req, `login-code:${user.id}`, 8, 60 * 60 * 1000);
-    const code = createApplicationOtp();
-    const rawChallenge = randomBytes(32).toString("base64url");
-    const challengeHash = hash(rawChallenge);
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-    const account = db.prepare(`
-      SELECT u.email, e.full_name FROM users u LEFT JOIN employees e ON e.user_id = u.id WHERE u.id = ?
-    `).get(user.id);
-    const transport = smtpTransport();
-    if (!transport) fail(503, `Sign-in verification is unavailable. ${mailConfiguration.message}`);
-    try {
-      await transport.sendMail({
-        from: process.env.SMTP_FROM,
-        to: account.email,
-        ...loginAuthenticationEmail({ name: account.full_name || account.email.split("@")[0], code, expiryHours: 24 }),
-      });
-    } catch (error) {
-      console.error("Sign-in authentication code delivery failed", { error: error.code ?? "SMTP_DELIVERY_FAILED" });
-      fail(502, "The sign-in authentication code could not be delivered. Try again later.");
-    } finally {
-      try { transport.close?.(); } catch { /* Ignore SMTP close failures. */ }
-    }
-    withTransaction(() => {
-      db.prepare("UPDATE login_authentication_challenges SET used_at = ? WHERE user_id = ? AND used_at IS NULL")
-        .run(timestamp(), user.id);
-      db.prepare(`
-        INSERT INTO login_authentication_challenges(challenge_hash, user_id, code_hash, expires_at)
-        VALUES (?, ?, ?, ?)
-      `).run(challengeHash, user.id, hash(`${challengeHash}:${code}`), expiresAt);
-    });
-    const destination = account.email.replace(/(^.).*(@.*$)/, "$1••••$2");
-    return { status: 202, body: { requiresAuthenticationCode: true, challengeToken: rawChallenge, destination, expiresInHours: 24, csrfToken: context.csrf } };
-  }
-  if (method === "POST" && path === "/api/auth/login/verify") {
-    const challengeToken = requiredString(body.challengeToken, "Authentication challenge", 128, 20);
-    const code = requiredString(body.code, "Authentication code", 6, 6).toUpperCase();
-    if (!/^[A-HJ-NP-Z2-9]{6}$/.test(code)) fail(400, "Enter the six-character code from your work email.");
-    rateLimit(req, `login-code-verify:${hash(challengeToken)}`, 8, 60 * 60 * 1000);
-    const challengeHash = hash(challengeToken);
-    const challenge = db.prepare(`
-      SELECT c.*, u.active FROM login_authentication_challenges c JOIN users u ON u.id = c.user_id
-      WHERE c.challenge_hash = ?
-    `).get(challengeHash);
-    if (!challenge || challenge.used_at || !challenge.active || Date.parse(challenge.expires_at) <= Date.now()) {
-      fail(401, "This authentication code is invalid or expired. Sign in again to request a new code.");
-    }
-    if (challenge.attempts >= 5) fail(429, "Too many incorrect authentication codes. Sign in again to request a new code.");
-    if (!timingSafeHashEqual(hash(`${challengeHash}:${code}`), challenge.code_hash)) {
-      db.prepare("UPDATE login_authentication_challenges SET attempts = attempts + 1 WHERE id = ?").run(challenge.id);
-      fail(400, "That authentication code is incorrect. Check the code and try again.");
-    }
-    const verifiedAt = timestamp();
-    const consumed = db.prepare(`
-      UPDATE login_authentication_challenges SET used_at = ?
-      WHERE id = ? AND used_at IS NULL AND attempts < 5 AND expires_at > ?
-    `).run(verifiedAt, challenge.id, verifiedAt);
-    if (consumed.changes !== 1) fail(401, "This authentication code is invalid or expired. Sign in again to request a new code.");
     if (context.jar.mm_session) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hash(context.jar.mm_session));
-    const session = makeSession(res, challenge.user_id);
-    audit(challenge.user_id, "auth.login", "user", challenge.user_id);
+    const session = makeSession(res, user.id);
+    audit(user.id, "auth.login", "user", user.id);
     return { status: 200, body: { user: safeUser(sessions.get(hash(session.rawSession), timestamp())), csrfToken: session.csrf } };
   }
   if (method === "POST" && path === "/api/auth/logout") {
@@ -1539,7 +1480,6 @@ async function route(req, res, context, body, url) {
         .run(hashPassword(password), tokenRow.user_id);
       if (updated.changes !== 1) fail(400, "This reset link is invalid, expired, or already used.");
       db.prepare("DELETE FROM sessions WHERE user_id = ?").run(tokenRow.user_id);
-      db.prepare("DELETE FROM login_authentication_challenges WHERE user_id = ?").run(tokenRow.user_id);
       db.prepare("UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL").run(timestamp(), tokenRow.user_id);
       audit(tokenRow.user_id, "auth.password_reset", "user", tokenRow.user_id);
     });
@@ -2459,7 +2399,6 @@ async function route(req, res, context, body, url) {
       db.prepare("INSERT INTO team_members(team_id, employee_id) VALUES (?, ?)").run(teamId, employeeId);
       db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, targetAccount.user_id);
       db.prepare("DELETE FROM sessions WHERE user_id = ?").run(targetAccount.user_id);
-      db.prepare("DELETE FROM login_authentication_challenges WHERE user_id = ?").run(targetAccount.user_id);
       db.prepare("UPDATE employees SET team_id = ? WHERE id = ?").run(teamId, employeeId);
       audit(user.user_id, "team.member_assigned", "employee", employeeId);
     });
@@ -2947,7 +2886,6 @@ const server = createServer(async (req, res) => {
 db.prepare("UPDATE email_outbox SET status = 'pending' WHERE status = 'sending'").run();
 db.prepare("DELETE FROM application_verifications WHERE created_at <= ?").run(new Date(Date.now() - 30 * 60 * 1000).toISOString());
 db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(timestamp());
-db.prepare("DELETE FROM login_authentication_challenges WHERE expires_at <= ? OR used_at IS NOT NULL").run(timestamp());
 try {
   runAutomationTick(); // Resume missed deadlines after a server restart.
 } catch (error) {

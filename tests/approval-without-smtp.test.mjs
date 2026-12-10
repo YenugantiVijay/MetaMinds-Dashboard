@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer as createTcpServer } from "node:net";
-import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -86,20 +85,12 @@ test("CEO approval assigns an ID and activates a verified application without SM
     database.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'ceo', 1)")
       .run("ceo@example.test", hashPassword("Synthetic CEO test password 5432!"));
     const anonymous = await request("/api/auth/me");
-    const loginBlocked = await request("/api/auth/login", {
+    const login = await request("/api/auth/login", {
       method: "POST", csrf: anonymous.payload.csrfToken,
       body: { identifier: "ceo@example.test", password: "Synthetic CEO test password 5432!" },
     });
-    assert.equal(loginBlocked.status, 503);
-    assert.match(loginBlocked.payload.error, /Sign-in verification is unavailable/);
-    const rawSession = randomBytes(32).toString("base64url");
-    const hash = (value) => createHash("sha256").update(value).digest("hex");
-    const userId = database.prepare("SELECT id FROM users WHERE email = ?").get("ceo@example.test").id;
-    database.prepare("INSERT INTO sessions(token_hash, csrf_hash, user_id, expires_at) VALUES (?, ?, ?, ?)")
-      .run(hash(rawSession), hash(anonymous.payload.csrfToken), userId, new Date(Date.now() + 60 * 60 * 1000).toISOString());
-    cookies.mm_session = rawSession;
-    cookies.mm_csrf = anonymous.payload.csrfToken;
-    const login = { payload: { csrfToken: anonymous.payload.csrfToken } };
+    assert.equal(login.status, 200);
+    assert.equal(login.payload.user.role, "ceo");
     const invitation = await request("/api/application-invitations", {
       method: "POST", csrf: login.payload.csrfToken,
       body: { fullName: "Synthetic Email Applicant", email: "email-only@example.test" },

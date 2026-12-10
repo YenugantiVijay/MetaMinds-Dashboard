@@ -2,7 +2,7 @@ import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { createServer as createTcpServer } from "node:net";
 import { spawn } from "node:child_process";
-import { createDecipheriv, createHash } from "node:crypto";
+import { createDecipheriv } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -39,7 +39,7 @@ function applyCookies(jar, response) {
   }
 }
 
-async function request(path, { jar, csrf, method = "GET", body, headers: customHeaders, autoVerifyLogin = true } = {}) {
+async function request(path, { jar, csrf, method = "GET", body, headers: customHeaders } = {}) {
   const headers = { Origin: "http://localhost:5173", ...(customHeaders || {}) };
   if (jar && Object.keys(jar).length) headers.Cookie = Object.entries(jar).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join("; ");
   if (method !== "GET") {
@@ -49,16 +49,6 @@ async function request(path, { jar, csrf, method = "GET", body, headers: customH
   const response = await fetch(`${baseUrl}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   if (jar) applyCookies(jar, response);
   const payload = await response.json();
-  if (path === "/api/auth/login" && response.status === 202 && autoVerifyLogin) {
-    const verified = await request("/api/auth/login/verify", {
-      jar,
-      csrf: payload.csrfToken,
-      method: "POST",
-      body: { challengeToken: payload.challengeToken, code: latestEmailOtp() },
-      autoVerifyLogin: false,
-    });
-    return verified;
-  }
   return { status: response.status, payload, response };
 }
 
@@ -290,7 +280,7 @@ before(async () => {
     .run("test@example.test", "Synthetic migration test", "encrypted-payload");
   adminDb.prepare("INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, 'ceo', 1)")
     .run("ceo@example.test", hashPassword("Test-only CEO password 9876!"));
-  assert.deepEqual(adminDb.prepare("SELECT version FROM schema_migrations ORDER BY version").all().map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+  assert.deepEqual(adminDb.prepare("SELECT version FROM schema_migrations ORDER BY version").all().map((row) => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
   assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("preserved@example.test").status, "pending");
   assert.equal(adminDb.prepare("SELECT status FROM email_outbox WHERE recipient = ?").get("test@example.test").status, "sending");
 });
@@ -904,47 +894,6 @@ test("verified applications, CEO approval, employee/Team Lead accounts, attendan
   );
 });
 
-
-test("login requires a single-use email authentication code valid for 24 hours", async () => {
-  const jar = {};
-  const anonymous = await request("/api/auth/me", { jar });
-  const started = await request("/api/auth/login", {
-    jar,
-    csrf: anonymous.payload.csrfToken,
-    method: "POST",
-    body: { identifier: "ceo@example.test", password: "Test-only CEO password 9876!" },
-    autoVerifyLogin: false,
-  });
-  assert.equal(started.status, 202);
-  assert.equal(started.payload.requiresAuthenticationCode, true);
-  assert.equal(started.payload.expiresInHours, 24);
-  assert.match(started.payload.destination, /^c••••@example\.test$/);
-
-  const otp = latestEmailOtp();
-  const challengeHash = createHash("sha256").update(started.payload.challengeToken).digest("hex");
-  const challenge = adminDb.prepare("SELECT * FROM login_authentication_challenges WHERE challenge_hash = ?").get(challengeHash);
-  assert.ok(challenge);
-  assert.equal(challenge.code_hash, createHash("sha256").update(`${challengeHash}:${otp}`).digest("hex"));
-  assert.ok(Date.parse(challenge.expires_at) - Date.now() > 23 * 60 * 60 * 1000);
-
-  const incorrect = await request("/api/auth/login/verify", {
-    jar, csrf: started.payload.csrfToken, method: "POST",
-    body: { challengeToken: started.payload.challengeToken, code: "234567" },
-  });
-  assert.equal(incorrect.status, 400);
-  const verified = await request("/api/auth/login/verify", {
-    jar, csrf: started.payload.csrfToken, method: "POST",
-    body: { challengeToken: started.payload.challengeToken, code: otp },
-  });
-  assert.equal(verified.status, 200);
-  assert.equal(verified.payload.user.role, "ceo");
-  assert.ok(verified.payload.csrfToken);
-  const replay = await request("/api/auth/login/verify", {
-    jar, csrf: verified.payload.csrfToken, method: "POST",
-    body: { challengeToken: started.payload.challengeToken, code: otp },
-  });
-  assert.equal(replay.status, 401);
-});
 
 test("automatic checkout reports require owner authorization and preserve recorded time", async () => {
   // Use a fresh session because previous tests intentionally invalidate old cookies.
