@@ -359,7 +359,7 @@ async function drainOutbox() {
       try {
         payload = decryptPayload(message.encrypted_payload);
       } catch (error) {
-        db.prepare("UPDATE email_outbox SET status = 'failed', last_error = ? WHERE id = ?")
+        db.prepare("UPDATE email_outbox SET status = 'pending', last_error = ? WHERE id = ?")
           .run(`Outbox payload could not be decrypted (${error.code ?? "DECRYPTION_FAILED"})`, message.id);
         continue;
       }
