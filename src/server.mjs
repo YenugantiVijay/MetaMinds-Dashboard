@@ -27,7 +27,11 @@ const port = Number(process.env.PORT || 3001);
 const host = process.env.HOST || "0.0.0.0";
 const appUrl = new URL(process.env.APP_URL || "http://localhost:5173");
 const isProduction = process.env.NODE_ENV === "production";
+const isDemoMode = process.env.DEMO_MODE === "true" && !isProduction;
 if (isProduction && appUrl.protocol !== "https:") throw new Error("Production APP_URL must use HTTPS.");
+if (isDemoMode && !["localhost", "127.0.0.1", "::1", "[::1]"].includes(host.toLowerCase())) {
+  throw new Error("DEMO_MODE can only run on a loopback host.");
+}
 const maxBodyBytes = 5 * 1024 * 1024;
 const maxApplicationBodyBytes = 25 * 1024 * 1024;
 const MAX_APPLICATION_DOCUMENT_BYTES = 2 * 1024 * 1024;
@@ -937,7 +941,7 @@ async function sendApplicationOtp(body, context) {
   const contact = getVerifiedEmail(body.email);
   if (contact !== invitation.email.toLowerCase()) fail(403, "Use the email address HR invited to continue registration.");
   const mailConfiguration = smtpConfiguration();
-  if (!mailConfiguration.configured) {
+  if (!mailConfiguration.configured && !isDemoMode) {
     fail(503, mailConfiguration.message);
   }
   const existing = db.prepare(`
@@ -950,22 +954,30 @@ async function sendApplicationOtp(body, context) {
   const code = createApplicationOtp();
   const codeHash = hash(`${sessionHash}:email:${code}`);
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-  const transport = smtpTransport();
-  if (!transport) fail(503, mailConfiguration.message);
-  try {
-    await transport.sendMail({
-      from: process.env.SMTP_FROM,
-      to: contact,
-      ...applicationOtpEmail({ name: verification.full_name, code, expiryMinutes: 10 }),
-    });
-  } catch (error) {
-    console.error("Application email OTP delivery failed", { error: error.code ?? "SMTP_DELIVERY_FAILED" });
-    fail(502, "The email verification code could not be delivered. Check the email address or try again later.");
+  if (mailConfiguration.configured) {
+    const transport = smtpTransport();
+    if (!transport) fail(503, mailConfiguration.message);
+    try {
+      await transport.sendMail({
+        from: process.env.SMTP_FROM,
+        to: contact,
+        ...applicationOtpEmail({ name: verification.full_name, code, expiryMinutes: 10 }),
+      });
+    } catch (error) {
+      console.error("Application email OTP delivery failed", { error: error.code ?? "SMTP_DELIVERY_FAILED" });
+      fail(502, "The email verification code could not be delivered. Check the email address or try again later.");
+    }
   }
   db.prepare("UPDATE application_verifications SET email = ?, email_code_hash = ?, email_expires_at = ?, email_verified_at = NULL, email_attempts = 0 WHERE session_hash = ?")
     .run(contact, codeHash, expiresAt, sessionHash);
   const destination = contact.replace(/(^.).*(@.*$)/, "$1••••$2");
-  return { status: 200, body: { ok: true, channel: "email", expiresInMinutes: 10, destination } };
+  return { status: 200, body: {
+    ok: true,
+    channel: "email",
+    expiresInMinutes: 10,
+    destination,
+    ...(isDemoMode && !mailConfiguration.configured ? { demoMode: true, demoCode: code } : {}),
+  } };
 }
 
 function verifyApplicationOtp(body, context) {
@@ -1361,6 +1373,7 @@ async function route(req, res, context, body, url) {
       database: "connected",
       emailConfigured: smtpConfiguration().configured,
       emailConfigurationMessage: smtpConfiguration().message,
+      demoEmailVerification: isDemoMode,
     } };
   }
   if (method === "GET" && path === "/api/auth/me") {

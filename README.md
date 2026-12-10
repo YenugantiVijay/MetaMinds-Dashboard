@@ -66,7 +66,7 @@ To explore CEO, Team Lead, and employee views without changing your normal datab
 | Team Lead | `MM-2026-9001` or `lead@demo.local` | `LeadDemo@1234` |
 | Employee | `MM-2026-9002` or `employee@demo.local` | `EmployeeDemo@1234` |
 
-Then run `npm run demo` and open `http://localhost:5174`. It uses separate local ports so it can run beside the normal development portal. Sign in separately with each account to see the role-specific portal. These simple credentials work only in the isolated local demo database; they are never seeded into the normal or production database. Do not deploy this local demo database.
+Then run `npm run demo` and open `http://localhost:5174`. It uses separate local ports so it can run beside the normal development portal. Sign in separately with each account to see the role-specific portal. If SMTP is not configured, invitation registration uses a local demo verification code displayed in the page after you select **Send verification code**; no email is sent. This bypass is enabled only by the loopback-only `npm run demo` launcher. These simple credentials work only in the isolated local demo database; they are never seeded into the normal or production database. Do not deploy this local demo database.
 
 To invite a candidate, sign in with the CEO account, open **Applications**, select **Invite candidate**, enter the interviewed candidate's name and email, and create the invitation. If SMTP is configured, the portal queues an email; otherwise copy the displayed one-time link and send it yourself. The candidate uses that link to register. You can revoke an unused link from the invitations list.
 
