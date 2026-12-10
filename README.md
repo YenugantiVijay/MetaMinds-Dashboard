@@ -49,16 +49,14 @@ Requirements: Node.js 26 or newer and npm. The built-in `node:sqlite` module is 
 
 ```powershell
 npm install
-Copy-Item .env.example .env
-npm run setup:admin
 npm run dev
 ```
 
-The setup command asks for the first CEO/MD email and accepts the password without echoing it. It refuses to create a second CEO. No demo accounts are added to the normal database by default. For an isolated local walkthrough, follow **Local demo accounts** below. The development frontend is at `http://localhost:5173`.
+`npm run dev` starts the isolated local demo, prepares its three demo accounts, and opens the frontend at `http://localhost:5174`. It does not use the normal local database. Stop it with **Ctrl+C**.
 
 ## Local demo accounts
 
-To explore CEO, Team Lead, and employee views without changing your normal database, run `npm run demo:setup`. It creates these local-only credentials in the separate `.meta-minds-demo` database:
+The local demo accounts live in the separate `.meta-minds-demo` database and are refreshed automatically whenever `npm run dev` starts:
 
 | Portal | Email / ID | Password |
 | --- | --- | --- |
@@ -66,9 +64,9 @@ To explore CEO, Team Lead, and employee views without changing your normal datab
 | Team Lead | `MM-2026-9001` or `lead@demo.local` | `LeadDemo@1234` |
 | Employee | `MM-2026-9002` or `employee@demo.local` | `EmployeeDemo@1234` |
 
-Then run `npm run demo` and open `http://localhost:5174`. It uses separate local ports so it can run beside the normal development portal. Sign in separately with each account to see the role-specific portal. If SMTP is not configured, invitation registration uses a local demo verification code displayed in the page after you select **Send verification code**; no email is sent. This bypass is enabled only by the loopback-only `npm run demo` launcher. These simple credentials work only in the isolated local demo database; they are never seeded into the normal or production database. Do not deploy this local demo database.
+Sign in separately with each account to see the role-specific portal. If SMTP is not configured, invitation registration uses a local demo verification code displayed in the page after you select **Send verification code**; no email is sent. This bypass is enabled only by the loopback-only demo launcher. These simple credentials work only in the isolated local demo database; they are never seeded into the normal or production database. Do not deploy this local demo database. `npm run demo` remains an alias for the same launcher.
 
-To invite a candidate, sign in with the CEO account, open **Applications**, select **Invite candidate**, enter the interviewed candidate's name and email, and create the invitation. If SMTP is configured, the portal queues an email; otherwise copy the displayed one-time link and send it yourself. The candidate uses that link to register. You can revoke an unused link from the invitations list.
+To invite a candidate in the demo, sign in with the CEO account, open **Applications**, select **Invite candidate**, enter the interviewed candidate's name and email, and create the invitation. If SMTP is configured, the portal queues an email; otherwise copy the displayed one-time link and send it yourself. The candidate uses that link to register. You can revoke an unused link from the invitations list.
 
 To run the API and production frontend after building:
 
