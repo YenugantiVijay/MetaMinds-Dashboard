@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  BriefcaseBusiness,
   CalendarDays,
+  CalendarPlus,
   ChevronLeft,
   ChevronRight,
+  MoreHorizontal,
   Search,
   X,
 } from "lucide-react";
@@ -74,13 +75,18 @@ function roleLabel(employee: DetailEmployee) {
   return "Employee";
 }
 
-function comparisonLabel(current: number, previous: number, minutes = false) {
+function comparisonParts(current: number, previous: number, minutes = false) {
   const difference = current - previous;
-  if (difference === 0) return "Same as last month";
   const formatted = minutes
     ? durationLabel(Math.abs(difference))
     : String(Math.abs(difference));
-  return `${difference > 0 ? "+" : "-"}${formatted} vs last month`;
+  if (difference > 0) {
+    return { prefix: `+ ${formatted}`, suffix: "vs last month", tone: "pos" as const };
+  }
+  if (difference < 0) {
+    return { prefix: `– ${formatted}`, suffix: "vs last month", tone: "neg" as const };
+  }
+  return { prefix: minutes ? "0m" : "0", suffix: "vs last month", tone: "zero" as const };
 }
 
 function formatMonthLabel(month: string) {
@@ -170,6 +176,8 @@ export function EmployeeAttendanceDetail({
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
+  const [showDetails, setShowDetails] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -274,11 +282,73 @@ export function EmployeeAttendanceDetail({
             </div>
           </div>
           <div className="img4-header-actions">
-            <span className="img4-profile-chip">
-              <BriefcaseBusiness size={14} /> {detail ? roleLabel(detail.employee) : "Profile"}
-            </span>
+            <button
+              type="button"
+              className="img4-btn-outline"
+              onClick={() => setShowDetails((prev) => !prev)}
+            >
+              {showDetails ? "Hide Details" : "View Details"}
+            </button>
+            <button
+              type="button"
+              className="img4-btn-primary"
+              onClick={() => void load()}
+              title="Refresh attendance log"
+            >
+              <CalendarPlus size={15} /> Refresh Attendance
+            </button>
+            <div className="img4-more-wrap">
+              <button
+                type="button"
+                className="img4-btn-icon"
+                aria-label="More options"
+                onClick={() => setMoreOpen((prev) => !prev)}
+              >
+                <MoreHorizontal size={16} />
+              </button>
+              {moreOpen && (
+                <div className="img4-more-menu">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDetails((prev) => !prev);
+                      setMoreOpen(false);
+                    }}
+                  >
+                    {showDetails ? "Hide employee details" : "Show employee details"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void load();
+                      setMoreOpen(false);
+                    }}
+                  >
+                    Reload month data
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onClose();
+                    }}
+                  >
+                    Close panel
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </header>
+
+        {showDetails && detail && (
+          <div className="img4-details-drawer">
+            <div><small>Department</small><strong>{detail.employee.department || "Unassigned"}</strong></div>
+            <div><small>Team</small><strong>{detail.employee.team || "Unassigned"}</strong></div>
+            <div><small>Employment Type</small><strong style={{ textTransform: "capitalize" }}>{detail.employee.employmentType}</strong></div>
+            <div><small>Scheduled Shift</small><strong>{detail.scheduledStart} – {detail.scheduledEnd} ({detail.timezone})</strong></div>
+          </div>
+        )}
 
         {loading ? <LoadingState /> : error ? (
           <div className="form-error-banner" role="alert">{error}</div>
@@ -286,14 +356,16 @@ export function EmployeeAttendanceDetail({
           <>
             <div className="img4-kpi-strip">
               {statCards.map((card) => {
-                const diff = card.current - card.previous;
-                const toneClass = diff > 0 ? "is-up" : diff < 0 ? "is-down" : "is-flat";
+                const delta = comparisonParts(card.current, card.previous, card.minutes);
                 return (
                   <article className="img4-kpi-cell" key={card.label}>
-                    <span>{card.label}</span>
-                    <strong>{card.minutes ? durationLabel(card.current) : card.current}</strong>
-                    <small className={toneClass}>
-                      {comparisonLabel(card.current, card.previous, card.minutes)}
+                    <span className="img4-kpi-label">{card.label}</span>
+                    <strong className="img4-kpi-value">
+                      {card.minutes ? durationLabel(card.current) : card.current}
+                    </strong>
+                    <small className="img4-kpi-delta">
+                      <span className={`img4-delta-${delta.tone}`}>{delta.prefix}</span>{" "}
+                      <span>{delta.suffix}</span>
                     </small>
                   </article>
                 );
