@@ -6,6 +6,7 @@ import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingState } from "../../components/ui/LoadingState";
 import { PageHeader } from "../../components/ui/PageHeader";
+import { UserAvatar } from "../../components/ui/UserAvatar";
 
 type TeamTask = {
   id: number; title: string; description: string; priority: "low" | "normal" | "high" | "urgent";
@@ -90,7 +91,21 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
       {tasks.length ? <div className="team-task-cards">{tasks.map((task)=><article className={`team-task-card task-${task.status}`} key={task.id}>
         <div className="team-task-card-top"><div><span className={`task-priority priority-${task.priority}`}>{task.priority}</span><span className="team-task-team">{task.teamName}</span></div><span className={`task-status status-${task.status}`}>{task.status.replace("_"," ")}</span></div>
         <h3>{task.title}</h3><p>{task.description}</p>
-        <div className="team-task-meta"><span><UserRound size={14}/>{user.role === "employee" ? `Assigned by Team Lead` : task.assigneeName}</span><span><CalendarClock size={14}/>Due {formatDate(task.dueDate)}{task.status !== "completed" && task.dueDate < today ? " · overdue" : ""}</span></div>
+        <div className="team-task-meta">
+          <span className="inline-avatar-meta">
+            {user.role === "employee" ? (
+              <>
+                <UserRound size={14} /> Assigned by Team Lead
+              </>
+            ) : (
+              <>
+                <UserAvatar user={{ name: task.assigneeName }} className="tiny-avatar" />
+                {task.assigneeName}
+              </>
+            )}
+          </span>
+          <span><CalendarClock size={14}/>Due {formatDate(task.dueDate)}{task.status !== "completed" && task.dueDate < today ? " · overdue" : ""}</span>
+        </div>
         {task.status !== "completed" && user.role !== "ceo" && (user.role === "team_lead" || task.assigneeCode === user.employeeId) && <label className="task-status-control">Progress<select disabled={saving} value={task.status} onChange={(e)=>void updateStatus(task,e.target.value as TeamTask["status"])}><option value="assigned">Assigned</option><option value="in_progress">In progress</option><option value="blocked">Blocked</option><option value="completed">Completed</option></select></label>}
       </article>)}</div> : <EmptyState title={canAssign ? "No team tasks yet" : "No assigned work"} detail={canAssign ? "Create the first task above to give a teammate clear ownership and a due date." : user.role === "ceo" ? "Team leads can create and assign tasks to their active team members." : "Tasks assigned to you will appear here."} icon={<ClipboardList size={22}/>} />}
     </section>

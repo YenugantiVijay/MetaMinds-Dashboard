@@ -4,7 +4,6 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
-  Phone,
   Search,
   X,
 } from "lucide-react";
@@ -102,30 +101,58 @@ function formatDayLabel(date: string, today: string) {
   }).format(new Date(`${date}T00:00:00Z`));
 }
 
-function Timeline({ day }: { day: DetailDay }) {
+function Timeline({ day, timezone }: { day: DetailDay; timezone: string }) {
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const axisLabels = ["09:00", "11:00", "13:00", "15:00", "17:00", "19:00", "21:00", "23:59"];
+
   const segments = [
-    { key: "working", label: "Working time", value: day.timeline.workingMinutes, className: "timeline-working" },
-    { key: "break", label: "Break", value: day.timeline.breakMinutes, className: "timeline-break" },
-    { key: "overtime", label: "Overtime", value: day.timeline.overtimeMinutes, className: "timeline-overtime" },
-    { key: "late", label: "Late", value: day.timeline.lateMinutes, className: "timeline-late" },
-    { key: "day-off", label: "Day off", value: day.timeline.dayOffMinutes, className: "timeline-day-off" },
+    { key: "late", label: "Late", value: day.timeline.lateMinutes, className: "img4-seg-late" },
+    { key: "working", label: "Working time", value: day.timeline.workingMinutes, className: "img4-seg-working" },
+    { key: "break", label: "Break", value: day.timeline.breakMinutes, className: "img4-seg-break" },
+    { key: "overtime", label: "Over time", value: day.timeline.overtimeMinutes, className: "img4-seg-overtime" },
+    { key: "day-off", label: "Day off", value: day.timeline.dayOffMinutes, className: "img4-seg-dayoff" },
   ];
+
+  // Map segments onto a 15-hour axis (09:00 to 24:00 = 900 minutes) so bars align with the hourly ticks
+  const axisMinutes = 15 * 60;
   const total = segments.reduce((sum, segment) => sum + segment.value, 0);
+  const scaleTotal = Math.max(axisMinutes, total);
+
   return (
-    <div className="attendance-timeline" role="img" aria-label={segments.map((segment) => `${segment.label}: ${durationLabel(segment.value)}`).join(", ")}>
-      {segments.map((segment) => segment.value > 0 && total > 0 ? (
-        <span
-          key={segment.key}
-          className={`timeline-segment ${segment.className}`}
-          style={{ width: `${(segment.value / total) * 100}%` }}
-          title={`${segment.label}: ${durationLabel(segment.value)}`}
-          data-tooltip={`${segment.label}: ${durationLabel(segment.value)}`}
-        >
-          {(segment.key === "working" || segment.key === "break") && (
-            <span className="timeline-segment-label">{segment.label}</span>
-          )}
-        </span>
-      ) : null)}
+    <div className="img4-timeline-wrap">
+      <div className="img4-axis-row" aria-hidden="true">
+        {axisLabels.map((lbl) => (
+          <span key={lbl}>{lbl}</span>
+        ))}
+      </div>
+      <div
+        className="img4-timeline-track"
+        role="img"
+        aria-label={segments.map((segment) => `${segment.label}: ${durationLabel(segment.value)}`).join(", ")}
+      >
+        {segments.map((segment) =>
+          segment.value > 0 ? (
+            <div
+              key={segment.key}
+              className={`img4-segment ${segment.className}`}
+              style={{ width: `${Math.max(4, (segment.value / scaleTotal) * 100)}%` }}
+              onMouseEnter={() => setHoveredKey(segment.key)}
+              onMouseLeave={() => setHoveredKey(null)}
+              title={`${segment.label}: ${durationLabel(segment.value)}`}
+            >
+              <span className="img4-segment-text">{segment.label}</span>
+              {hoveredKey === segment.key && (
+                <div className="img4-tooltip" role="tooltip">
+                  <strong>{segment.label}</strong>
+                  <span>
+                    {day.clockIn ? `${formatTime(day.clockIn, timezone)} – ${day.clockOut ? formatTime(day.clockOut, timezone) : "Now"}` : day.date} ({durationLabel(segment.value)})
+                  </span>
+                </div>
+              )}
+            </div>
+          ) : null
+        )}
+      </div>
     </div>
   );
 }
@@ -184,7 +211,7 @@ export function EmployeeAttendanceDetail({
     { label: "Late clock-in", current: detail.stats.current.lateClockIn, previous: detail.stats.previous.lateClockIn, minutes: false },
     { label: "Late clock-out", current: detail.stats.current.lateClockOut, previous: detail.stats.previous.lateClockOut, minutes: false },
     { label: "No clock-out", current: detail.stats.current.noClockOut, previous: detail.stats.previous.noClockOut, minutes: false },
-    { label: "Off-time quota", current: detail.stats.current.offTimeQuotaMinutes, previous: detail.stats.previous.offTimeQuotaMinutes, minutes: true },
+    { label: "Off time quota", current: detail.stats.current.offTimeQuotaMinutes, previous: detail.stats.previous.offTimeQuotaMinutes, minutes: true },
     { label: "Absent", current: detail.stats.current.absent, previous: detail.stats.previous.absent, minutes: false },
   ] : [];
 
@@ -192,120 +219,158 @@ export function EmployeeAttendanceDetail({
     <div className="modal-backdrop employee-attendance-backdrop" role="presentation" onMouseDown={(event) => {
       if (event.target === event.currentTarget) onClose();
     }}>
-      <section className="employee-attendance-panel" role="dialog" aria-modal="true" aria-labelledby="employee-attendance-title">
-        <div className="employee-attendance-toolbar">
-          <div>
-            <p className="eyebrow">EMPLOYEE ATTENDANCE</p>
-            <span>{detail ? `${detail.employeeIndex} of ${detail.visibleEmployeeCount}` : "Loading employees…"}</span>
-          </div>
-          <div className="employee-attendance-nav">
+      <section className="employee-attendance-panel img4-panel" role="dialog" aria-modal="true" aria-labelledby="employee-attendance-title">
+        <div className="img4-topbar">
+          <div className="img4-pager">
             <button
-              className="icon-button"
+              type="button"
+              className="img4-circle-btn"
               disabled={!detail?.previousEmployeeId}
               onClick={() => detail?.previousEmployeeId && onEmployeeChange(detail.previousEmployeeId)}
               aria-label="Previous employee"
             >
-              <ChevronLeft size={19} />
+              <ChevronLeft size={16} />
             </button>
             <button
-              className="icon-button"
+              type="button"
+              className="img4-circle-btn"
               disabled={!detail?.nextEmployeeId}
               onClick={() => detail?.nextEmployeeId && onEmployeeChange(detail.nextEmployeeId)}
               aria-label="Next employee"
             >
-              <ChevronRight size={19} />
+              <ChevronRight size={16} />
             </button>
-            <button className="icon-button" onClick={onClose} aria-label="Close attendance detail"><X size={20} /></button>
+            <span className="img4-pager-text">
+              {detail ? `${detail.employeeIndex} out of ${detail.visibleEmployeeCount}` : "Loading…"}
+            </span>
           </div>
+          <button type="button" className="icon-button" onClick={onClose} aria-label="Close attendance detail">
+            <X size={20} />
+          </button>
         </div>
-        <header className="employee-attendance-header">
-          <div className="employee-attendance-identity">
-            <UserAvatar user={{ name: detail?.employee.name ?? "Employee", photoUrl: detail?.employee.photoUrl }} className="employee-detail-avatar" />
-            <div>
+
+        <header className="img4-header">
+          <div className="img4-identity">
+            <UserAvatar
+              user={{ name: detail?.employee.name ?? "Employee", photoUrl: detail?.employee.photoUrl }}
+              className="img4-avatar"
+            />
+            <div className="img4-identity-copy">
               <h2 id="employee-attendance-title">{detail?.employee.name ?? "Loading employee…"}</h2>
-              <p>{detail ? `${roleLabel(detail.employee)} · ${detail.employee.position || "Position not set"}` : "Loading profile…"}</p>
-              <div className="employee-detail-meta">
-                <span><BriefcaseBusiness size={13} />{detail?.employee.employeeId ?? "—"}</span>
-                <span><Phone size={13} />{detail?.employee.phone || "Phone not set"}</span>
+              <div className="img4-meta-grid">
+                <div>
+                  <small>Role</small>
+                  <strong>{detail ? (detail.employee.position || roleLabel(detail.employee)) : "—"}</strong>
+                </div>
+                <div>
+                  <small>Employee ID</small>
+                  <strong>#{detail?.employee.employeeId ?? "—"}</strong>
+                </div>
+                <div>
+                  <small>Phone Number</small>
+                  <span className="img4-phone-pill">{detail?.employee.phone || "Not set"}</span>
+                </div>
               </div>
             </div>
           </div>
-          <span className="employee-attendance-profile-label">Attendance profile</span>
+          <div className="img4-header-actions">
+            <span className="img4-profile-chip">
+              <BriefcaseBusiness size={14} /> {detail ? roleLabel(detail.employee) : "Profile"}
+            </span>
+          </div>
         </header>
 
         {loading ? <LoadingState /> : error ? (
           <div className="form-error-banner" role="alert">{error}</div>
         ) : detail ? (
           <>
-            <div className="employee-attendance-stats">
-              {statCards.map((card) => (
-                <article className="attendance-detail-stat" key={card.label}>
-                  <span>{card.label}</span>
-                  <strong>{card.minutes ? durationLabel(card.current) : card.current}</strong>
-                  <small>{comparisonLabel(card.current, card.previous, card.minutes)}</small>
-                </article>
-              ))}
+            <div className="img4-kpi-strip">
+              {statCards.map((card) => {
+                const diff = card.current - card.previous;
+                const toneClass = diff > 0 ? "is-up" : diff < 0 ? "is-down" : "is-flat";
+                return (
+                  <article className="img4-kpi-cell" key={card.label}>
+                    <span>{card.label}</span>
+                    <strong>{card.minutes ? durationLabel(card.current) : card.current}</strong>
+                    <small className={toneClass}>
+                      {comparisonLabel(card.current, card.previous, card.minutes)}
+                    </small>
+                  </article>
+                );
+              })}
             </div>
-            <div className="attendance-detail-controls">
-              <div className="attendance-month-control">
-                <button type="button" onClick={() => shiftMonth(-1)} aria-label="Previous month">
-                  <ChevronLeft size={16} />
-                </button>
-                <label>
-                  <CalendarDays size={15} />
-                  <span>Month</span>
+
+            <div className="img4-controls-bar">
+              <div className="img4-month-nav">
+                <h3>{formatMonthLabel(month)}</h3>
+                <div className="img4-month-arrows">
+                  <button type="button" onClick={() => shiftMonth(-1)} aria-label="Previous month">
+                    <ChevronLeft size={15} />
+                  </button>
+                  <button type="button" onClick={() => shiftMonth(1)} aria-label="Next month">
+                    <ChevronRight size={15} />
+                  </button>
+                </div>
+                <label className="img4-month-input-wrap" title="Pick month">
+                  <CalendarDays size={14} />
                   <input
                     type="month"
                     aria-label="Attendance month"
                     value={month}
                     onChange={(event) => setMonth(event.target.value || detail?.month || new Date().toISOString().slice(0, 7))}
                   />
-                  <strong>{formatMonthLabel(month)}</strong>
                 </label>
-                <button type="button" onClick={() => shiftMonth(1)} aria-label="Next month">
-                  <ChevronRight size={16} />
-                </button>
               </div>
-              <label className="search-box">
-                <Search size={15} />
-                <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search dates or status" />
-              </label>
-              <label>
-                <span>Status</span>
-                <select value={status} onChange={(event) => setStatus(event.target.value)}>
-                  <option value="all">All statuses</option>
-                  <option value="present">Present</option>
-                  <option value="late">Late</option>
-                  <option value="no_clock_out">No clock-out</option>
-                  <option value="day_off">Day off</option>
-                  <option value="absent">Absent</option>
-                  <option value="upcoming">Upcoming</option>
-                </select>
-              </label>
+              <div className="img4-filter-controls">
+                <label className="att-search-pill">
+                  <Search size={14} />
+                  <input
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Search"
+                  />
+                </label>
+                <label className="att-filter-pill">
+                  <select aria-label="Filter status" value={status} onChange={(event) => setStatus(event.target.value)}>
+                    <option value="all">All Status</option>
+                    <option value="present">Present</option>
+                    <option value="late">Late</option>
+                    <option value="no_clock_out">No clock-out</option>
+                    <option value="day_off">Day off</option>
+                    <option value="absent">Absent</option>
+                    <option value="upcoming">Upcoming</option>
+                  </select>
+                </label>
+              </div>
             </div>
-            <div className="attendance-day-list">
+
+            <div className="img4-day-list">
               {filteredDays.length ? filteredDays.map((day) => (
-                <article className="attendance-day-row" key={day.date}>
-                  <div className="attendance-day-date">
-                    <strong>{formatDayLabel(day.date, detail.today)}</strong>
-                    <span>{formatDate(day.date)} · {day.holidayName || (day.policyReason === "sunday" ? "Sunday weekly off" : day.policyReason === "second_saturday" ? "Second Saturday" : "Scheduled workday")}</span>
+                <article className="img4-day-card" key={day.date}>
+                  <div className="img4-day-card-head">
+                    <div className="img4-day-title">
+                      <strong>{formatDayLabel(day.date, detail.today)}</strong>
+                      <span>
+                        {formatDate(day.date)} · {day.holidayName || (day.policyReason === "sunday" ? "Sunday weekly off" : day.policyReason === "second_saturday" ? "Second Saturday" : "Scheduled workday")}
+                      </span>
+                    </div>
+                    <StatusPill status={day.status} />
                   </div>
-                  <div className="attendance-day-timeline">
-                    <Timeline day={day} />
-                    <div className="attendance-timeline-legend">
-                      <span><i className="timeline-key timeline-working" />Working</span>
-                      <span><i className="timeline-key timeline-break" />Break</span>
-                      <span><i className="timeline-key timeline-overtime" />Overtime</span>
-                      <span><i className="timeline-key timeline-late" />Late</span>
-                      <span><i className="timeline-key timeline-day-off" />Day off</span>
+                  <div className="img4-day-card-body">
+                    <div className="img4-clock-col">
+                      <small>Clock-in</small>
+                      <strong>{day.clockIn ? formatTime(day.clockIn, detail.timezone) : "—"}</strong>
+                    </div>
+                    <Timeline day={day} timezone={detail.timezone} />
+                    <div className="img4-clock-col">
+                      <small>Clock-out</small>
+                      <strong>{day.clockOut ? formatTime(day.clockOut, detail.timezone) : "—"}</strong>
+                    </div>
+                    <div className="img4-clock-col">
+                      <small>Duration</small>
+                      <strong>{day.durationMinutes !== null ? durationLabel(day.durationMinutes) : "—"}</strong>
                     </div>
                   </div>
-                  <div className="attendance-clock-values">
-                    <span><small>Clock-in</small><strong>{formatTime(day.clockIn, detail.timezone)}</strong></span>
-                    <span><small>Clock-out</small><strong>{formatTime(day.clockOut, detail.timezone)}</strong></span>
-                    <span><small>Duration</small><strong>{durationLabel(day.durationMinutes)}</strong></span>
-                  </div>
-                  <StatusPill status={day.status} />
                 </article>
               )) : (
                 <div className="attendance-day-empty">No days match this month, search, and status filter.</div>

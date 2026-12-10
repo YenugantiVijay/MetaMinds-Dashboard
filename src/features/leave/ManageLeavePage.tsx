@@ -3,6 +3,7 @@ import { CalendarCheck2, Check, X } from "lucide-react";
 import type { Leave, NotifyFn, User } from "../../types";
 import { api, formatDate } from "../../services/api";
 import { Button } from "../../components/ui/Button";
+import { UserAvatar } from "../../components/ui/UserAvatar";
 
 export function ManageLeavePage({ user, notify }: {user:User; notify:NotifyFn}) {
   const [rows,setRows]=useState<Leave[]>([]);
@@ -39,7 +40,15 @@ export function ManageLeavePage({ user, notify }: {user:User; notify:NotifyFn}) 
       <div className="table-scroll"><table>
         <thead><tr><th>Employee</th><th>Date range</th><th>Reason</th><th>Status</th><th>Decision</th></tr></thead>
         <tbody>{rows.map(row=><tr key={row.id}>
-          <td><strong>{row.name??row.employeeId??"Employee"}</strong><small className="table-sub">{row.employeeId}</small></td>
+          <td>
+            <div className="employee-cell-with-avatar">
+              <UserAvatar user={{ name: row.name ?? row.employeeId ?? "Employee" }} className="table-avatar" />
+              <div>
+                <strong>{row.name??row.employeeId??"Employee"}</strong>
+                <small className="table-sub">{row.employeeId}</small>
+              </div>
+            </div>
+          </td>
           <td>{formatDate(row.startDate)} – {formatDate(row.endDate)}</td>
           <td>{row.reason}</td>
           <td><span className={`hub-request-status ${row.status}`}>{row.exemptionDay?"Exemption · ":""}{row.status}</span></td>

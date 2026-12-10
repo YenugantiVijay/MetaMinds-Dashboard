@@ -11,6 +11,7 @@ import type { AutoWorkReport, DailyWorkReport, NotifyFn, User } from "../../type
 import { api, durationLabel, formatDate, formatTime } from "../../services/api";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingState } from "../../components/ui/LoadingState";
+import { UserAvatar } from "../../components/ui/UserAvatar";
 
 export interface DailyWorkReportsViewProps {
   user: User;
@@ -78,7 +79,15 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
               <tbody>
                 {automaticReports.map((entry) => (
                   <tr key={entry.attendanceRecordId}>
-                    <td><strong>{entry.employeeName}</strong><small className="table-sub">{entry.employeeCode}</small></td>
+                    <td>
+                      <div className="employee-cell-with-avatar">
+                        <UserAvatar user={{ name: entry.employeeName || "Employee" }} className="table-avatar" />
+                        <div>
+                          <strong>{entry.employeeName}</strong>
+                          <small className="table-sub">{entry.employeeCode}</small>
+                        </div>
+                      </div>
+                    </td>
                     <td>{formatDate(entry.workDate)}</td>
                     <td>{durationLabel(entry.activeWorkMinutes)}</td>
                     <td>{new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: timezone }).format(new Date(entry.dueAt))}</td>
@@ -145,9 +154,12 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
                 <tr key={report.id}>
                   {user.role !== "employee" && (
                     <td>
-                      <div className="report-emp-cell">
-                        <strong>{report.employeeName || "Employee"}</strong>
-                        <small className="table-sub">{report.companyEmployeeId || "—"}</small>
+                      <div className="employee-cell-with-avatar">
+                        <UserAvatar user={{ name: report.employeeName || "Employee" }} className="table-avatar" />
+                        <div className="report-emp-cell">
+                          <strong>{report.employeeName || "Employee"}</strong>
+                          <small className="table-sub">{report.companyEmployeeId || "—"}</small>
+                        </div>
                       </div>
                     </td>
                   )}

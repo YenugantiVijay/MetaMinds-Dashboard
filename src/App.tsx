@@ -58,6 +58,13 @@ export function App() {
   const [error, setError] = useState("");
   const [toast, setToast] = useState<{ text: string; kind: "success" | "error" } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem("metaminds-sidebar-collapsed") === "true";
+    } catch {
+      return false;
+    }
+  });
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -222,16 +229,28 @@ export function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       <Sidebar
         user={user}
         section={section}
         onNavigate={setSection}
         onLogout={() => void logout()}
         onHelp={() => setHelpOpen(true)}
-        onAccount={() => user.role === "ceo" ? setAccountOpen(true) : setSection("profile")}
+        onAccount={() => setSection("profile")}
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => {
+          setSidebarCollapsed((prev) => {
+            const next = !prev;
+            try {
+              window.localStorage.setItem("metaminds-sidebar-collapsed", String(next));
+            } catch {
+              // ignore storage errors
+            }
+            return next;
+          });
+        }}
       />
       <main className="main-area">
         <Topbar
@@ -240,7 +259,7 @@ export function App() {
           onMenu={() => setMenuOpen(true)}
           onNotifications={() => setNotificationsOpen(true)}
           onNavigate={setSection}
-          onAccount={() => user.role === "ceo" ? setAccountOpen(true) : setSection("profile")}
+          onAccount={() => setSection("profile")}
           onLogout={() => void logout()}
         />
         {section === "overview" && <Overview user={user} notify={notify} onNavigate={setSection} />}
@@ -250,7 +269,7 @@ export function App() {
           <ApplicationsPage notify={notify} />
         )}
         {section === "employees" && <DirectoryPage user={user} notify={notify} />}
-        {section === "profile" && user.role !== "ceo" && <EmployeeProfilePage user={user} notify={notify} onPhotoChange={updatePhotoUrl} />}
+        {section === "profile" && <EmployeeProfilePage user={user} notify={notify} onPhotoChange={updatePhotoUrl} />}
         {section === "attendance" && <AttendancePage user={user} notify={notify} />}
         {section === "leave" && (user.role === "employee" ? <EmployeeLeavePage user={user} notify={notify} /> : <ManageLeavePage user={user} notify={notify} />)}
         {section === "payroll" && user.role === "ceo" && <PayrollPage />}

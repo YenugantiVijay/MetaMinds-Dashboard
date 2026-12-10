@@ -59,7 +59,7 @@ export function Topbar({
       section: "employees",
       roles: ["ceo", "hr", "team_lead", "employee"],
     },
-    { label: "My Profile", section: "profile", roles: ["hr", "employee", "team_lead"] },
+    { label: "My Profile", section: "profile", roles: ["ceo", "hr", "employee", "team_lead"] },
     { label: "Attendance", section: "attendance", roles: ["ceo", "hr", "team_lead", "employee"] },
     { label: "Leave & Calendar", section: "leave", roles: ["ceo", "team_lead", "employee"] },
     { label: "Applications", section: "applications", roles: ["ceo"] },

@@ -2,12 +2,15 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNo
 import {
   ArrowUpRight,
   Check,
+  Clock3,
   Copy,
   CreditCard,
   FileCheck2,
   FileText,
   GraduationCap,
   IdCard,
+  Mail,
+  Search,
   ShieldCheck,
   Sparkles,
   UserPlus,
@@ -63,6 +66,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   const [rows, setRows] = useState<Application[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("pending");
+  const [searchQuery, setSearchQuery] = useState("");
   const [selected, setSelected] = useState<Application | null>(null);
   const [inspectingDoc, setInspectingDoc] = useState<DecryptedDoc | null>(null);
   const [loadingDocType, setLoadingDocType] = useState<ApplicationDocumentType | null>(null);
@@ -130,8 +134,18 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   }, [filter, notify]);
 
   const filteredRows = useMemo(() => {
-    return rows.filter((row) => (row.status || "").toLowerCase() === filter.toLowerCase());
-  }, [rows, filter]);
+    const q = searchQuery.trim().toLowerCase();
+    return rows.filter((row) => {
+      if ((row.status || "").toLowerCase() !== filter.toLowerCase()) return false;
+      if (!q) return true;
+      return (
+        row.name.toLowerCase().includes(q) ||
+        row.email.toLowerCase().includes(q) ||
+        row.position.toLowerCase().includes(q) ||
+        (row.reference || "").toLowerCase().includes(q)
+      );
+    });
+  }, [rows, filter, searchQuery]);
 
   async function decide(decision: "approve" | "reject") {
     if (!selected) return;
@@ -259,22 +273,52 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
     }
   }
 
+  const activeInviteCount = invitations.filter((row) => row.status === "active").length;
+
   return (
-    <div className="page-content">
+    <div className="page-content apps-modern-page">
       <PageHeader
         title="Employee Applications"
         subtitle="Invite interviewed candidates, then review their completed onboarding applications."
         action={
           <Button onClick={() => { setInviteOpen((open) => !open); setCreatedInvite(null); }}>
-            <UserPlus size={16} /> Invite candidate
+            <UserPlus size={16} /> {inviteOpen ? "Close invite form" : "Invite candidate"}
           </Button>
         }
       />
+
+      <div className="apps-kpi-grid">
+        <div className="apps-kpi-card">
+          <div className="apps-kpi-icon tone-blue"><Mail size={19} /></div>
+          <div>
+            <span>Active invitations</span>
+            <strong>{activeInviteCount}</strong>
+            <small>{invitations.length} total sent</small>
+          </div>
+        </div>
+        <div className="apps-kpi-card">
+          <div className="apps-kpi-icon tone-amber"><Clock3 size={19} /></div>
+          <div>
+            <span>{filter[0].toUpperCase() + filter.slice(1)} queue</span>
+            <strong>{filteredRows.length}</strong>
+            <small>Onboarding submissions</small>
+          </div>
+        </div>
+        <div className="apps-kpi-card">
+          <div className="apps-kpi-icon tone-green"><ShieldCheck size={19} /></div>
+          <div>
+            <span>Approval authority</span>
+            <strong>CEO Only</strong>
+            <small>Encrypted KYC &amp; ID assignment</small>
+          </div>
+        </div>
+      </div>
+
       {inviteOpen && (
-        <section className="panel">
+        <section className="panel apps-invite-drawer">
           <div className="panel-heading">
             <div><h2>Invite an interviewed candidate</h2><p>The private link expires in 7 days and can be used once.</p></div>
-            <span className="count-chip">{filteredRows.length} {filter}</span>
+            <span className="count-chip">{activeInviteCount} active</span>
           </div>
           <form className="form-grid" onSubmit={(event) => void submitInvitation(event)}>
             <label><span>Candidate name</span><input required minLength={2} maxLength={120} value={inviteName} onChange={(event) => setInviteName(event.target.value)} placeholder="Candidate's legal name" /></label>
@@ -294,33 +338,82 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
           )}
         </section>
       )}
-      <section className="panel table-panel">
-        <div className="panel-heading"><div><h2>Candidate invitations</h2><p>Active links can be revoked before they are used.</p></div><span className="count-chip">{invitations.filter((row) => row.status === "active").length} active</span></div>
-        {invitations.length ? <div className="table-scroll"><table><thead><tr><th>Candidate</th><th>Email</th><th>Expires</th><th>Status</th><th /></tr></thead><tbody>
-          {invitations.map((row) => <tr key={row.id}><td>{row.fullName}</td><td>{row.email}</td><td>{formatDate(row.expiresAt)}</td><td><StatusPill status={row.status} /></td><td>{row.status === "active" && <button className="inline-link" onClick={() => void revokeInvitation(row.id)}>Revoke</button>}</td></tr>)}
-        </tbody></table></div> : <EmptyState title="No candidate invitations yet" detail="After an interview, use Invite candidate to send a private registration link." icon={<UserPlus size={22} />} />}
-      </section>
-      <div className="filter-bar">
-        <div className="segmented">
-          {["pending", "approved", "rejected"].map((status) => (
-            <button
-              className={filter === status ? "segment-active" : ""}
-              onClick={() => {
-                setFilter(status);
-                setSelected(null);
-              }}
-              key={status}
-            >
-              {status[0].toUpperCase() + status.slice(1)}
-            </button>
-          ))}
-        </div>
-        <div className="filter-note">
-          <ShieldCheck size={16} /> Only the CEO can review and approve employee onboarding
-        </div>
-      </div>
 
-      <section className="panel table-panel">
+      <section className="panel table-panel apps-section-card">
+        <div className="panel-heading">
+          <div>
+            <h2>Candidate invitations</h2>
+            <p>Active links can be revoked before they are used.</p>
+          </div>
+          <span className="count-chip">{activeInviteCount} active</span>
+        </div>
+        {invitations.length ? (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Candidate</th>
+                  <th>Email</th>
+                  <th>Expires</th>
+                  <th>Status</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {invitations.map((row) => (
+                  <tr key={row.id}>
+                    <td>
+                      <div className="employee-cell-with-avatar">
+                        <UserAvatar user={{ name: row.fullName }} className="table-avatar" />
+                        <strong>{row.fullName}</strong>
+                      </div>
+                    </td>
+                    <td>{row.email}</td>
+                    <td>{formatDate(row.expiresAt)}</td>
+                    <td><StatusPill status={row.status} /></td>
+                    <td>{row.status === "active" && <button className="inline-link" onClick={() => void revokeInvitation(row.id)}>Revoke</button>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <EmptyState title="No candidate invitations yet" detail="After an interview, use Invite candidate to send a private registration link." icon={<UserPlus size={22} />} />
+        )}
+      </section>
+
+      <section className="panel table-panel apps-section-card">
+        <div className="apps-toolbar">
+          <div className="tab-pill-group" role="tablist" aria-label="Application status">
+            {["pending", "approved", "rejected"].map((status) => (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === status}
+                className={`tab-pill-btn ${filter === status ? "tab-pill-active" : ""}`}
+                onClick={() => {
+                  setFilter(status);
+                  setSelected(null);
+                }}
+                key={status}
+              >
+                {status[0].toUpperCase() + status.slice(1)}
+              </button>
+            ))}
+          </div>
+          <div className="apps-toolbar-right">
+            <label className="att-search-pill">
+              <Search size={14} />
+              <input
+                type="search"
+                placeholder="Search applicant or role..."
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+              />
+            </label>
+          </div>
+        </div>
+
         {loading ? (
           <LoadingState />
         ) : filteredRows.length ? (

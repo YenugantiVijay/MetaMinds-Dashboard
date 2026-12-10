@@ -25,8 +25,34 @@ export function employeeSelfService({
 }) {
   if (!["/api/me/profile", "/api/me/profile/photo", "/api/personal-leave", "/api/personal-leave/quota"].includes(path)) return undefined;
   const user = requireUser(context);
-  const employee = getEmployeeForUser(user);
+  const findEmployee = () => db.prepare("SELECT * FROM employees WHERE user_id = ?").get(user.user_id);
+  const ensureEmployeeForProfile = () => {
+    const existing = findEmployee();
+    if (existing) return existing;
+    const roleLabel = user.role === "ceo" ? "Chief Executive Officer" : user.role === "hr" ? "Human Resources" : "Team Member";
+    const empCode = `MM-ADMIN-${user.user_id}`;
+    const today = currentDateInZone();
+    db.prepare(`
+      INSERT INTO employees (user_id, employee_id, full_name, employment_type, position, proposed_joining_date)
+      VALUES (?, ?, ?, 'employee', ?, ?)
+    `).run(user.user_id, empCode, user.name || user.email, roleLabel, today);
+    return findEmployee();
+  };
+
   if (method === "GET" && path === "/api/me/profile") {
+    const employee = findEmployee();
+    if (!employee) {
+      return { status: 200, body: {
+        employeeId: user.employee_id || `MM-ADMIN-${user.user_id}`,
+        fullName: user.name || user.email,
+        email: user.email,
+        position: user.role === "ceo" ? "Chief Executive Officer" : user.role,
+        photoUrl: null,
+        phone: "", address: "",
+        emergencyName: "", emergencyRelationship: "",
+        emergencyPhone: "", updatedAt: null,
+      } };
+    }
     const row = db.prepare("SELECT phone, address, emergency_name AS emergencyName, emergency_relationship AS emergencyRelationship, emergency_phone AS emergencyPhone, updated_at AS updatedAt FROM employee_self_profiles WHERE employee_id=?").get(employee.id);
     return { status: 200, body: {
       employeeId: employee.employee_id, fullName: employee.full_name,
@@ -40,6 +66,7 @@ export function employeeSelfService({
   if (method === "POST" && path === "/api/me/profile/photo") {
     const photoUrl = validateProfilePhoto(body.photoUrl ?? null, fail);
     withTransaction(() => {
+      const employee = ensureEmployeeForProfile();
       db.prepare("UPDATE employees SET photo_url = ? WHERE id = ?").run(photoUrl, employee.id);
       audit(
         user.user_id,
@@ -65,6 +92,7 @@ export function employeeSelfService({
     }
     const updatedAt = timestamp();
     withTransaction(() => {
+      const employee = ensureEmployeeForProfile();
       db.prepare(`INSERT INTO employee_self_profiles
         (employee_id,phone,address,emergency_name,emergency_relationship,emergency_phone,updated_at)
         VALUES (?,?,?,?,?,?,?)
@@ -76,6 +104,7 @@ export function employeeSelfService({
     });
     return { status: 200, body: { ok: true, updatedAt } };
   }
+  const employee = getEmployeeForUser(user);
   if (method === "GET" && path === "/api/personal-leave/quota") {
     const requestedYear = searchParams?.get("year");
     if (requestedYear && !/^(20[2-9][0-9]|21[0-9][0-9])$/.test(requestedYear)) {
