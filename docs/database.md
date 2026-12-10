@@ -38,7 +38,7 @@ Candidate registration is invitation-only. `application_invitations` stores toke
 ## Tables in the initial schema
 
 - **Identity and onboarding:** `users`, `employees`, `employee_applications`, `application_documents`, `employee_emergency_contacts`, `employee_referrals`, `employee_id_sequences`, `activation_tokens`, `password_reset_tokens`, `sessions`.
-- **Organization and access grouping:** `departments`, `teams`, `team_members`. Current application roles are constrained on the user record (`ceo`, `team_lead`, `employee`); public registration cannot choose a role.
+- **Organization and access grouping:** `departments`, `teams`, `team_members`. Current application roles are constrained on the user record (`ceo`, `hr`, `team_lead`, `employee`); public registration cannot choose a role.
 - **Attendance:** `attendance_records`, `attendance_exceptions`, `attendance_corrections`, `company_holidays`.
 - **Leave:** `leave_types`, `leave_requests`, `leave_approvals`, `leave_balances`.
 - **Payroll schema, currently disabled:** `salary_structures`, `salary_components`, `payroll_runs`, `payroll_items`, `payslips`.

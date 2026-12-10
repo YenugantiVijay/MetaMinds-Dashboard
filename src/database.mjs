@@ -72,7 +72,7 @@ const migrationFiles = readdirSync(migrationsDir)
 for (const name of migrationFiles) {
   const version = Number(name.split("_", 1)[0]);
   if (applied.has(version)) continue;
-  db.exec("BEGIN IMMEDIATE");
+  db.exec("PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE");
   try {
     db.exec(readFileSync(join(migrationsDir, name), "utf8"));
     db.prepare("INSERT INTO schema_migrations(version, name) VALUES (?, ?)").run(version, name);
@@ -80,6 +80,8 @@ for (const name of migrationFiles) {
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON");
   }
 }
 

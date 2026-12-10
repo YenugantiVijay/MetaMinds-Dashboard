@@ -8,6 +8,7 @@ import { LoadingState } from "../../components/ui/LoadingState";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { StatusPill } from "../../components/ui/StatusPill";
 import { UserAvatar } from "../../components/ui/UserAvatar";
+import { EmployeeAttendanceDetail } from "./EmployeeAttendanceDetail";
 
 export interface DirectoryPageProps {
   user: User;
@@ -36,6 +37,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
   const [selectedTeam, setSelectedTeam] = useState("");
   const [selectedEmployee, setSelectedEmployee] = useState("");
   const [role, setRole] = useState("employee");
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -96,8 +98,8 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
   return (
     <div className="page-content">
       <PageHeader
-        title={user.role === "ceo" ? "People directory" : "My team"}
-        subtitle={user.role === "ceo" ? "The CEO creates teams and appoints Team Leads here. Team Leads then assign work to their active team members." : "Your assigned team and its active members. Ask the CEO to change team membership or Team Lead assignments."}
+        title={user.role === "ceo" || user.role === "hr" ? "People directory" : "My team"}
+        subtitle={user.role === "ceo" ? "The CEO creates teams and appoints Team Leads here. Team Leads then assign work to their active team members." : user.role === "hr" ? "Review the employee directory and authorized attendance access for all active people." : "Your assigned team and its active members. Ask the CEO to change team membership or Team Lead assignments."}
         action={
           <span className="count-chip">
             {rows.length} {rows.length === 1 ? "person" : "people"}
@@ -167,6 +169,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
               <select value={role} onChange={(event) => setRole(event.target.value)}>
                 <option value="employee">Employee access</option>
                 <option value="team_lead">Team Lead access</option>
+                <option value="hr">HR access</option>
               </select>
               <Button type="submit" disabled={!teams.length || !rows.length}>
                 Assign
@@ -197,7 +200,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                 {filtered.map((person) => (
                   <tr key={person.id}>
                     <td>
-                      <span className="table-person">
+                      <button className="table-person" onClick={() => setSelectedEmployeeId(person.id)}>
                         <UserAvatar
                           user={{ name: person.name, photoUrl: person.photoUrl }}
                           className="tiny-avatar"
@@ -205,14 +208,14 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                         <span>
                           <strong>{person.name}</strong>
                         </span>
-                      </span>
+                      </button>
                     </td>
                     <td className="muted-cell">{person.employeeId}</td>
                     <td className="capitalize">{person.employmentType}</td>
                     <td>{person.position}</td>
                     <td>{person.department || "—"}</td>
                     <td>{person.team || "—"}</td>
-                    <td>{person.role === "team_lead" ? "Team Lead" : person.role === "ceo" ? "CEO" : "Employee"}</td>
+                    <td>{person.role === "team_lead" ? "Team Lead" : person.role === "ceo" ? "CEO" : person.role === "hr" ? "HR" : "Employee"}</td>
                     <td>
                       <StatusPill status={person.active ? "active" : "activation pending"} />
                     </td>
@@ -229,6 +232,13 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
           />
         )}
       </section>
+      {selectedEmployeeId && (
+        <EmployeeAttendanceDetail
+          employeeId={selectedEmployeeId}
+          onClose={() => setSelectedEmployeeId(null)}
+          onEmployeeChange={setSelectedEmployeeId}
+        />
+      )}
     </div>
   );
 }

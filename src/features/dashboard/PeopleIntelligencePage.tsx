@@ -91,7 +91,7 @@ export function PeopleIntelligencePage({ user, notify }: { user: User; notify: N
   }
 
   if (loading) return <div className="page-content"><p>Loading people intelligence…</p></div>;
-  const canReview = user.role === "ceo" || user.role === "team_lead";
+  const canReview = user.role === "ceo" || user.role === "hr" || user.role === "team_lead";
   const openCorrections = corrections.filter((item) => item.status === "pending");
   const personalToday = dashboard?.attendance && !Array.isArray(dashboard.attendance) && dashboard.attendance.date === dashboard.today;
   const todayRecordCount = user.role === "employee" ? Number(Boolean(personalToday)) : dashboard?.present ?? 0;

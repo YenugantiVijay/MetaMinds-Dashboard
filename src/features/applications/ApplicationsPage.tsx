@@ -75,7 +75,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   const [inviteName, setInviteName] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteBusy, setInviteBusy] = useState(false);
-  const [createdInvite, setCreatedInvite] = useState<{ invitationUrl: string; emailQueued: boolean } | null>(null);
+  const [createdInvite, setCreatedInvite] = useState<{ invitationUrl: string; emailQueued: boolean; emailError?: string } | null>(null);
 
   const closeInspector = useCallback(() => {
     setInspectingDoc((current) => {
@@ -189,14 +189,19 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
     setInviteBusy(true);
     setCreatedInvite(null);
     try {
-      const result = await api<{ invitationUrl: string; emailQueued: boolean }>("/api/application-invitations", {
+      const result = await api<{ invitationUrl: string; emailQueued: boolean; emailError?: string }>("/api/application-invitations", {
         method: "POST",
         body: JSON.stringify({ fullName: inviteName, email: inviteEmail }),
       });
       setCreatedInvite(result);
       setInviteName("");
       setInviteEmail("");
-      notify(result.emailQueued ? "Invitation created and email queued." : "Invitation created. Copy and send the link to the candidate.");
+      notify(
+        result.emailQueued
+          ? "Invitation created and email sent."
+          : result.emailError || "Invitation created. Copy and send the link to the candidate.",
+        result.emailQueued ? "success" : "error",
+      );
       await loadInvitations();
     } catch (error) {
       notify(error instanceof Error ? error.message : "Unable to create the candidate invitation.", "error");
@@ -279,9 +284,9 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
             </div>
           </form>
           {createdInvite && (
-            <div className="notice notice-success invite-link-result">
-              <ShieldCheck size={17} />
-              <div><strong>{createdInvite.emailQueued ? "Email queued for delivery." : "Email is not configured; send this link yourself."}</strong>
+            <div className={`notice invite-link-result ${createdInvite.emailQueued ? "notice-success" : createdInvite.emailError ? "notice-error" : "notice-warning"}`}>
+              {createdInvite.emailQueued ? <ShieldCheck size={17} /> : <X size={17} />}
+              <div><strong>{createdInvite.emailQueued ? "Email sent." : createdInvite.emailError || "Email is not configured; send this link yourself."}</strong>
                 <input aria-label="Candidate invitation link" readOnly value={createdInvite.invitationUrl} />
                 <Button type="button" variant="secondary" onClick={() => void copyCandidateInvite()}><Copy size={15} /> Copy invitation link</Button>
               </div>

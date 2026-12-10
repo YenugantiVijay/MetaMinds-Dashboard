@@ -40,18 +40,18 @@ export function Sidebar({
   onClose,
 }: SidebarProps) {
   const items: Array<{ id: Section; label: string; icon: ReactNode; roles: User["role"][] }> = [
-    { id: "overview", label: "Overview", icon: <LayoutDashboard size={21} />, roles: ["ceo", "team_lead", "employee"] },
-    { id: "intelligence", label: "People Intelligence", icon: <BrainCircuit size={21} />, roles: ["ceo", "team_lead", "employee"] },
+    { id: "overview", label: "Overview", icon: <LayoutDashboard size={21} />, roles: ["ceo", "hr", "team_lead", "employee"] },
+    { id: "intelligence", label: "People Intelligence", icon: <BrainCircuit size={21} />, roles: ["ceo", "hr", "team_lead", "employee"] },
     { id: "team_work", label: "Team Work", icon: <ClipboardList size={21} />, roles: ["ceo", "team_lead", "employee"] },
     { id: "applications", label: "Applications", icon: <FileCheck2 size={21} />, roles: ["ceo"] },
     {
       id: "employees",
-      label: user.role === "ceo" ? "People directory" : "My team",
+      label: user.role === "ceo" || user.role === "hr" ? "People directory" : "My team",
       icon: <Users size={21} />,
-      roles: ["ceo", "team_lead", "employee"],
+      roles: ["ceo", "hr", "team_lead", "employee"],
     },
-    { id: "profile", label: "My Profile", icon: <UserRound size={21} />, roles: ["employee", "team_lead"] },
-    { id: "attendance", label: "Attendance", icon: <Clock3 size={21} />, roles: ["ceo", "team_lead", "employee"] },
+    { id: "profile", label: "My Profile", icon: <UserRound size={21} />, roles: ["hr", "employee", "team_lead"] },
+    { id: "attendance", label: "Attendance", icon: <Clock3 size={21} />, roles: ["ceo", "hr", "team_lead", "employee"] },
     { id: "leave", label: "Leave & Calendar", icon: <CalendarDays size={21} />, roles: ["ceo", "team_lead", "employee"] },
     { id: "payroll", label: "Payroll", icon: <FileText size={21} />, roles: ["ceo"] },
   ];

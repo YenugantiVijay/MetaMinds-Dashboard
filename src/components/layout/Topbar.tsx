@@ -51,16 +51,16 @@ export function Topbar({
   }, []);
 
   const destinations: Array<{ label: string; section: Section; roles: User["role"][] }> = [
-    { label: "Overview", section: "overview", roles: ["ceo", "team_lead", "employee"] },
-    { label: "People Intelligence", section: "intelligence", roles: ["ceo", "team_lead", "employee"] },
+    { label: "Overview", section: "overview", roles: ["ceo", "hr", "team_lead", "employee"] },
+    { label: "People Intelligence", section: "intelligence", roles: ["ceo", "hr", "team_lead", "employee"] },
     { label: "Team Work", section: "team_work", roles: ["ceo", "team_lead", "employee"] },
     {
-      label: user.role === "ceo" ? "People directory" : "My team",
+      label: user.role === "ceo" || user.role === "hr" ? "People directory" : "My team",
       section: "employees",
-      roles: ["ceo", "team_lead", "employee"],
+      roles: ["ceo", "hr", "team_lead", "employee"],
     },
-    { label: "My Profile", section: "profile", roles: ["employee", "team_lead"] },
-    { label: "Attendance", section: "attendance", roles: ["ceo", "team_lead", "employee"] },
+    { label: "My Profile", section: "profile", roles: ["hr", "employee", "team_lead"] },
+    { label: "Attendance", section: "attendance", roles: ["ceo", "hr", "team_lead", "employee"] },
     { label: "Leave & Calendar", section: "leave", roles: ["ceo", "team_lead", "employee"] },
     { label: "Applications", section: "applications", roles: ["ceo"] },
     { label: "Payroll", section: "payroll", roles: ["ceo"] },
@@ -153,6 +153,8 @@ export function Topbar({
                 {user.position ||
                   (user.role === "ceo"
                     ? "Chief Executive Officer"
+                    : user.role === "hr"
+                    ? "Human Resources"
                     : user.role === "team_lead"
                     ? "Team Lead"
                     : "Employee")}
