@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  BriefcaseBusiness,
+  CalendarDays,
   ChevronLeft,
   ChevronRight,
+  Phone,
   Search,
   X,
 } from "lucide-react";
@@ -58,6 +61,8 @@ type DetailResponse = {
   today: string;
   previousEmployeeId: number | null;
   nextEmployeeId: number | null;
+  employeeIndex: number;
+  visibleEmployeeCount: number;
   stats: { current: DetailStats; previous: DetailStats };
   days: DetailDay[];
 };
@@ -79,6 +84,24 @@ function comparisonLabel(current: number, previous: number, minutes = false) {
   return `${difference > 0 ? "+" : "-"}${formatted} vs last month`;
 }
 
+function formatMonthLabel(month: string) {
+  const [year, monthNumber] = month.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-IN", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, monthNumber - 1, 1)));
+}
+
+function formatDayLabel(date: string, today: string) {
+  if (date === today) return "Today";
+  return new Intl.DateTimeFormat("en-IN", {
+    weekday: "long",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${date}T00:00:00Z`));
+}
+
 function Timeline({ day }: { day: DetailDay }) {
   const segments = [
     { key: "working", label: "Working time", value: day.timeline.workingMinutes, className: "timeline-working" },
@@ -96,7 +119,12 @@ function Timeline({ day }: { day: DetailDay }) {
           className={`timeline-segment ${segment.className}`}
           style={{ width: `${(segment.value / total) * 100}%` }}
           title={`${segment.label}: ${durationLabel(segment.value)}`}
-        />
+          data-tooltip={`${segment.label}: ${durationLabel(segment.value)}`}
+        >
+          {(segment.key === "working" || segment.key === "break") && (
+            <span className="timeline-segment-label">{segment.label}</span>
+          )}
+        </span>
       ) : null)}
     </div>
   );
@@ -121,6 +149,7 @@ export function EmployeeAttendanceDetail({
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
+    setDetail(null);
     try {
       const response = await api<DetailResponse>(`/api/employees/${employeeId}/attendance?month=${month}`);
       setDetail(response);
@@ -144,6 +173,12 @@ export function EmployeeAttendanceDetail({
     });
   }, [detail?.days, search, status]);
 
+  function shiftMonth(offset: number) {
+    const [year, monthNumber] = month.split("-").map(Number);
+    const shifted = new Date(Date.UTC(year, monthNumber - 1 + offset, 1));
+    setMonth(shifted.toISOString().slice(0, 7));
+  }
+
   const statCards = detail ? [
     { label: "Day off", current: detail.stats.current.dayOff, previous: detail.stats.previous.dayOff, minutes: false },
     { label: "Late clock-in", current: detail.stats.current.lateClockIn, previous: detail.stats.previous.lateClockIn, minutes: false },
@@ -158,18 +193,10 @@ export function EmployeeAttendanceDetail({
       if (event.target === event.currentTarget) onClose();
     }}>
       <section className="employee-attendance-panel" role="dialog" aria-modal="true" aria-labelledby="employee-attendance-title">
-        <header className="employee-attendance-header">
-          <div className="employee-attendance-identity">
-            <UserAvatar user={{ name: detail?.employee.name ?? "Employee", photoUrl: detail?.employee.photoUrl }} className="employee-detail-avatar" />
-            <div>
-              <p className="eyebrow">EMPLOYEE ATTENDANCE</p>
-              <h2 id="employee-attendance-title">{detail?.employee.name ?? "Loading employee…"}</h2>
-              <p>{detail ? `${roleLabel(detail.employee)} · ${detail.employee.position || "Position not set"}` : "Loading profile…"}</p>
-              <div className="employee-detail-meta">
-                <span>{detail?.employee.employeeId ?? "—"}</span>
-                <span>{detail?.employee.phone || "Phone not set"}</span>
-              </div>
-            </div>
+        <div className="employee-attendance-toolbar">
+          <div>
+            <p className="eyebrow">EMPLOYEE ATTENDANCE</p>
+            <span>{detail ? `${detail.employeeIndex} of ${detail.visibleEmployeeCount}` : "Loading employees…"}</span>
           </div>
           <div className="employee-attendance-nav">
             <button
@@ -190,6 +217,20 @@ export function EmployeeAttendanceDetail({
             </button>
             <button className="icon-button" onClick={onClose} aria-label="Close attendance detail"><X size={20} /></button>
           </div>
+        </div>
+        <header className="employee-attendance-header">
+          <div className="employee-attendance-identity">
+            <UserAvatar user={{ name: detail?.employee.name ?? "Employee", photoUrl: detail?.employee.photoUrl }} className="employee-detail-avatar" />
+            <div>
+              <h2 id="employee-attendance-title">{detail?.employee.name ?? "Loading employee…"}</h2>
+              <p>{detail ? `${roleLabel(detail.employee)} · ${detail.employee.position || "Position not set"}` : "Loading profile…"}</p>
+              <div className="employee-detail-meta">
+                <span><BriefcaseBusiness size={13} />{detail?.employee.employeeId ?? "—"}</span>
+                <span><Phone size={13} />{detail?.employee.phone || "Phone not set"}</span>
+              </div>
+            </div>
+          </div>
+          <span className="employee-attendance-profile-label">Attendance profile</span>
         </header>
 
         {loading ? <LoadingState /> : error ? (
@@ -206,14 +247,25 @@ export function EmployeeAttendanceDetail({
               ))}
             </div>
             <div className="attendance-detail-controls">
-              <label>
-                <span>Month</span>
-                <input
-                  type="month"
-                  value={month}
-                  onChange={(event) => setMonth(event.target.value || detail?.month || new Date().toISOString().slice(0, 7))}
-                />
-              </label>
+              <div className="attendance-month-control">
+                <button type="button" onClick={() => shiftMonth(-1)} aria-label="Previous month">
+                  <ChevronLeft size={16} />
+                </button>
+                <label>
+                  <CalendarDays size={15} />
+                  <span>Month</span>
+                  <input
+                    type="month"
+                    aria-label="Attendance month"
+                    value={month}
+                    onChange={(event) => setMonth(event.target.value || detail?.month || new Date().toISOString().slice(0, 7))}
+                  />
+                  <strong>{formatMonthLabel(month)}</strong>
+                </label>
+                <button type="button" onClick={() => shiftMonth(1)} aria-label="Next month">
+                  <ChevronRight size={16} />
+                </button>
+              </div>
               <label className="search-box">
                 <Search size={15} />
                 <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search dates or status" />
@@ -235,8 +287,8 @@ export function EmployeeAttendanceDetail({
               {filteredDays.length ? filteredDays.map((day) => (
                 <article className="attendance-day-row" key={day.date}>
                   <div className="attendance-day-date">
-                    <strong>{formatDate(day.date)}</strong>
-                    <span>{day.holidayName || (day.policyReason === "sunday" ? "Sunday weekly off" : day.policyReason === "second_saturday" ? "Second Saturday" : "Scheduled workday")}</span>
+                    <strong>{formatDayLabel(day.date, detail.today)}</strong>
+                    <span>{formatDate(day.date)} · {day.holidayName || (day.policyReason === "sunday" ? "Sunday weekly off" : day.policyReason === "second_saturday" ? "Second Saturday" : "Scheduled workday")}</span>
                   </div>
                   <div className="attendance-day-timeline">
                     <Timeline day={day} />
