@@ -165,6 +165,10 @@ export type Dashboard = {
     statusLabel: string;
     leaveType?: string | null;
     leaveStatus?: string | null;
+    todayCheckIn?: string | null;
+    todayCheckOut?: string | null;
+    todayWorkedMinutes?: number | null;
+    todayBreakMinutes?: number | null;
   }>;
   present?: number;
   pendingApplications?: number;

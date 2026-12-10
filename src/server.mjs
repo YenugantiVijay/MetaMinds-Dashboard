@@ -488,7 +488,11 @@ function buildDashboard(user, context) {
                  ELSE 'Inactive'
                END AS statusLabel,
                leave_type.name AS leaveType,
-               leave.status AS leaveStatus
+               leave.status AS leaveStatus,
+               attendance.check_in AS todayCheckIn,
+               attendance.check_out AS todayCheckOut,
+               attendance.worked_minutes AS todayWorkedMinutes,
+               attendance.break_minutes AS todayBreakMinutes
         FROM employees e
         JOIN users u ON u.id = e.user_id
         LEFT JOIN leave_requests leave ON leave.id = (
@@ -3223,7 +3227,7 @@ const server = createServer(async (req, res) => {
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   res.setHeader("Cache-Control", "no-store");
   if (isProduction) {
-    res.setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; frame-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    res.setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob: https://images.unsplash.com; frame-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
     res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   }
   try {

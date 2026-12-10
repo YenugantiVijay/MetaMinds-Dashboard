@@ -52,6 +52,70 @@ function activePersonRole(person: NonNullable<Dashboard["activePeople"]>[number]
   return { key: "employee", label: "Employee" };
 }
 
+function statusClassFor(person: NonNullable<Dashboard["activePeople"]>[number]) {
+  if (person.status.includes("sick")) return "status-sick";
+  if (person.status.includes("casual")) return "status-casual";
+  if (person.status.includes("personal")) return "status-personal";
+  if (person.status.includes("unpaid")) return "status-unpaid";
+  if (person.status.includes("annual")) return "status-annual";
+  if (person.status === "active") return "status-active";
+  if (person.status === "inactive") return "status-inactive";
+  return "status-leave";
+}
+
+function ActiveProfile({
+  person,
+  onProfileClick,
+}: {
+  person: NonNullable<Dashboard["activePeople"]>[number];
+  onProfileClick: (employeeId: number) => void;
+}) {
+  const role = activePersonRole(person);
+  const worked = person.todayWorkedMinutes ?? 0;
+  const breakMinutes = person.todayBreakMinutes ?? 0;
+  const overtime = Math.max(0, worked - 480);
+  const working = Math.max(0, worked - overtime);
+  const total = working + breakMinutes + overtime;
+  const workingWidth = total ? (working / total) * 100 : 100;
+  const breakWidth = total ? (breakMinutes / total) * 100 : 0;
+  const overtimeWidth = total ? (overtime / total) * 100 : 0;
+
+  return (
+    <button
+      type="button"
+      className="people-status-profile people-status-profile-active"
+      onClick={() => onProfileClick(person.id)}
+      aria-label={`Open attendance details for ${person.name}`}
+    >
+      <span className="people-status-avatar">
+        <UserAvatar user={{ name: person.name, photoUrl: person.photoUrl }} className="people-status-avatar-image" />
+        <i className="status-dot-pulse status-active" />
+      </span>
+      <span className="people-status-copy">
+        <strong>{person.name}</strong>
+        <small>{role.label} · {person.statusLabel}</small>
+      </span>
+      <span className="people-status-active-timeline" aria-label="Today's attendance timeline">
+        <span className="people-status-active-timeline-bar">
+          <i className="timeline-working" style={{ width: `${workingWidth}%` }} />
+          {breakWidth > 0 && <i className="timeline-break" style={{ width: `${breakWidth}%` }} />}
+          {overtimeWidth > 0 && <i className="timeline-overtime" style={{ width: `${overtimeWidth}%` }} />}
+        </span>
+        <span className="people-status-active-timeline-labels">
+          <span><i className="timeline-working" />Working</span>
+          <span><i className="timeline-break" />Break</span>
+          <span><i className="timeline-overtime" />Overtime</span>
+        </span>
+      </span>
+      <span className="people-status-active-times">
+        <span><small>Clock-in</small><strong>{formatTime(person.todayCheckIn)}</strong></span>
+        <span><small>Clock-out</small><strong>{formatTime(person.todayCheckOut)}</strong></span>
+        <span><small>Duration</small><strong>{durationLabel(person.todayWorkedMinutes)}</strong></span>
+      </span>
+    </button>
+  );
+}
+
 function PeopleStatusSection({
   people,
   onProfileClick,
@@ -62,11 +126,44 @@ function PeopleStatusSection({
   const active = people.filter((person) => person.status === "active");
   const onLeave = people.filter((person) => person.status !== "active" && person.status !== "inactive");
   const inactive = people.filter((person) => person.status === "inactive");
-  const groups = [
-    { key: "active", title: "Active now", detail: "Checked in today", people: active, dot: "status-active" },
+  const secondaryGroups = [
     { key: "leave", title: "On leave", detail: "Requested or approved for today", people: onLeave, dot: "status-leave" },
     { key: "inactive", title: "Inactive", detail: "No attendance today", people: inactive, dot: "status-inactive" },
-  ];
+  ].filter((group) => group.people.length > 0);
+
+  const renderCompactGroup = (group: (typeof secondaryGroups)[number]) => (
+    <div className="people-status-group" key={group.key}>
+      <div className="people-status-group-title">
+        <span><i className={`status-dot-pulse ${group.dot}`} />{group.title}</span>
+        <strong>{group.people.length}</strong>
+      </div>
+      <p>{group.detail}</p>
+      <div className="people-status-profiles people-status-profiles-compact">
+        {group.people.map((person) => {
+          const role = activePersonRole(person);
+          const statusClass = statusClassFor(person);
+          return (
+            <button
+              type="button"
+              className="people-status-profile"
+              key={person.id}
+              onClick={() => onProfileClick(person.id)}
+              aria-label={`Open attendance details for ${person.name}`}
+            >
+              <span className="people-status-avatar">
+                <UserAvatar user={{ name: person.name, photoUrl: person.photoUrl }} className="people-status-avatar-image" />
+                <i className={`status-dot-pulse ${statusClass}`} />
+              </span>
+              <span className="people-status-copy">
+                <strong>{person.name}</strong>
+                <small>{role.label} · {person.statusLabel}</small>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
 
   return (
     <section className="panel people-status-panel">
@@ -88,54 +185,26 @@ function PeopleStatusSection({
         </div>
       </div>
       <div className="people-status-grid">
-        {groups.map((group) => (
-          <div className="people-status-group" key={group.key}>
-            <div className="people-status-group-title">
-              <span><i className={`status-dot-pulse ${group.dot}`} />{group.title}</span>
-              <strong>{group.people.length}</strong>
-            </div>
-            <p>{group.detail}</p>
-            <div className="people-status-profiles">
-              {group.people.length ? group.people.map((person) => {
-                const role = activePersonRole(person);
-                const statusClass = person.status.includes("sick")
-                  ? "status-sick"
-                  : person.status.includes("casual")
-                  ? "status-casual"
-                  : person.status.includes("personal")
-                  ? "status-personal"
-                  : person.status.includes("unpaid")
-                  ? "status-unpaid"
-                  : person.status.includes("annual")
-                  ? "status-annual"
-                  : person.status === "active"
-                  ? "status-active"
-                  : person.status === "inactive"
-                  ? "status-inactive"
-                  : "status-leave";
-                return (
-                  <button
-                    type="button"
-                    className="people-status-profile"
-                    key={person.id}
-                    onClick={() => onProfileClick(person.id)}
-                    aria-label={`Open attendance details for ${person.name}`}
-                  >
-                    <span className="people-status-avatar">
-                      <UserAvatar user={{ name: person.name, photoUrl: person.photoUrl }} className="people-status-avatar-image" />
-                      <i className={`status-dot-pulse ${statusClass}`} />
-                    </span>
-                    <span className="people-status-copy">
-                      <strong>{person.name}</strong>
-                      <small>{role.label} · {person.statusLabel}</small>
-                    </span>
-                  </button>
-                );
-              }) : <span className="people-status-empty">No profiles in this group.</span>}
-            </div>
+        <div className="people-status-group people-status-active-group">
+          <div className="people-status-group-title">
+            <span><i className="status-dot-pulse status-active" />Active now</span>
+            <strong>{active.length}</strong>
           </div>
-        ))}
+          <p>Checked in today · full attendance timeline</p>
+          <div className="people-status-profiles people-status-profiles-active">
+            {active.length
+              ? active.map((person) => (
+                <ActiveProfile person={person} onProfileClick={onProfileClick} key={person.id} />
+              ))
+              : <span className="people-status-empty">No active profiles for today.</span>}
+          </div>
+        </div>
       </div>
+      {secondaryGroups.length > 0 && (
+        <div className="people-status-secondary-grid">
+          {secondaryGroups.map(renderCompactGroup)}
+        </div>
+      )}
     </section>
   );
 }
