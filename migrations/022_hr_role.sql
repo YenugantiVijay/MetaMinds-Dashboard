@@ -1,6 +1,6 @@
-ALTER TABLE users RENAME TO users_with_old_role;
+PRAGMA legacy_alter_table = ON;
 
-CREATE TABLE users (
+CREATE TABLE users_hr (
   id INTEGER PRIMARY KEY,
   email TEXT NOT NULL COLLATE NOCASE UNIQUE,
   password_hash TEXT,
@@ -9,7 +9,10 @@ CREATE TABLE users (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
-INSERT INTO users(id, email, password_hash, role, active, created_at)
-SELECT id, email, password_hash, role, active, created_at FROM users_with_old_role;
+INSERT INTO users_hr(id, email, password_hash, role, active, created_at)
+SELECT id, email, password_hash, role, active, created_at FROM users;
 
-DROP TABLE users_with_old_role;
+DROP TABLE users;
+ALTER TABLE users_hr RENAME TO users;
+
+PRAGMA legacy_alter_table = OFF;
