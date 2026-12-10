@@ -640,11 +640,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             tone="tone-amber"
           />
         </div>
-        <AttendanceAnalyticsChart
-          people={data?.activePeople ?? []}
-          selectedEmployeeId={selectedEmployeeId}
-          onEmployeeChange={setSelectedEmployeeId}
-        />
+        <AttendanceAnalyticsChart people={data?.activePeople ?? []} />
         <div className="overview-grid lower-grid ceo-overview-grid">
           <section className="panel attendance-board-panel">
             <div className="panel-heading">

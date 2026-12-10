@@ -13,6 +13,21 @@ export interface AttendanceTableProps {
   expectedMinutes?: number;
 }
 
+function timeMinutes(value?: string | null, timezone?: string) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    ...(timezone ? { timeZone: timezone } : {}),
+  }).formatToParts(date);
+  const hour = Number(parts.find((part) => part.type === "hour")?.value ?? 0);
+  const minute = Number(parts.find((part) => part.type === "minute")?.value ?? 0);
+  return hour * 60 + minute;
+}
+
 export function AttendanceTable({
   rows,
   own = false,
@@ -36,6 +51,7 @@ export function AttendanceTable({
       <div className="attendance-board-header" role="row">
         <span role="columnheader">Staff member</span>
         <span role="columnheader">Date</span>
+        <span role="columnheader">Timeline</span>
         <span role="columnheader">Check in</span>
         <span role="columnheader">Check out</span>
         <span role="columnheader">Duration</span>
@@ -51,6 +67,14 @@ export function AttendanceTable({
             : 0;
           const percentage = row.progress?.percentage ?? calculatedPercentage;
           const complete = row.progress?.complete ?? percentage >= 100;
+          const startMinutes = timeMinutes(row.checkIn, timezone);
+          const overtimeMinutes = Math.max(0, (row.workedMinutes ?? 0) - expectedMinutes);
+          const workingMinutes = Math.max(0, (row.workedMinutes ?? 0) - overtimeMinutes);
+          const breakMinutes = row.breakMinutes ?? 0;
+          const startPercent = startMinutes === null ? 0 : (startMinutes / 1440) * 100;
+          const workingPercent = (workingMinutes / 1440) * 100;
+          const breakPercent = (breakMinutes / 1440) * 100;
+          const overtimePercent = (overtimeMinutes / 1440) * 100;
 
           return (
             <div
@@ -71,6 +95,41 @@ export function AttendanceTable({
               <div className="attendance-board-date" role="cell">
                 <strong>{formatDate(row.date)}</strong>
                 <small>{row.checkOut ? "Completed" : "In progress"}</small>
+              </div>
+              <div className="attendance-board-timeline" role="cell">
+                <span className="attendance-board-timeline-track" aria-hidden="true">
+                  {startMinutes !== null && (
+                    <>
+                      <i
+                        className="timeline-working"
+                        style={{ left: `${startPercent}%`, width: `${workingPercent}%` }}
+                      />
+                      {breakMinutes > 0 && (
+                        <i
+                          className="timeline-break"
+                          style={{
+                            left: `${startPercent + workingPercent}%`,
+                            width: `${breakPercent}%`,
+                          }}
+                        />
+                      )}
+                      {overtimeMinutes > 0 && (
+                        <i
+                          className="timeline-overtime"
+                          style={{
+                            left: `${startPercent + workingPercent + breakPercent}%`,
+                            width: `${overtimePercent}%`,
+                          }}
+                        />
+                      )}
+                    </>
+                  )}
+                </span>
+                <span className="attendance-board-timeline-labels">
+                  <span><i className="timeline-working" />Working</span>
+                  <span><i className="timeline-break" />Break</span>
+                  <span><i className="timeline-overtime" />Overtime</span>
+                </span>
               </div>
               <div className="attendance-board-time" role="cell">
                 <small>Check in</small>

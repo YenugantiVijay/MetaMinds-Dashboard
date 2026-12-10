@@ -465,6 +465,7 @@ function buildDashboard(user, context) {
       activePeople: db.prepare(`
         SELECT e.id, e.full_name AS name, e.employee_id AS employeeId, u.role,
                e.employment_type AS employmentType, e.photo_url AS photoUrl,
+               e.team_id AS teamId, t.name AS team,
                u.active AS accountActive,
                CASE
                  WHEN u.active = 0 THEN 'inactive'
@@ -504,6 +505,7 @@ function buildDashboard(user, context) {
           LIMIT 1
         )
         LEFT JOIN leave_types leave_type ON leave_type.id = leave.leave_type_id
+        LEFT JOIN teams t ON t.id = e.team_id
         LEFT JOIN attendance_records attendance ON attendance.employee_id = e.id
           AND attendance.attendance_date = ?
         ORDER BY e.full_name
@@ -601,7 +603,7 @@ function buildDashboard(user, context) {
       attendance: db.prepare(`
         SELECT e.full_name AS name, e.employee_id AS employeeId, a.attendance_date AS date,
                e.photo_url AS photoUrl, a.check_in AS checkIn, a.check_out AS checkOut,
-               a.worked_minutes AS workedMinutes
+               a.worked_minutes AS workedMinutes, a.break_minutes AS breakMinutes
         FROM attendance_records a JOIN employees e ON e.id = a.employee_id
         WHERE a.attendance_date = ? ORDER BY a.check_in DESC LIMIT 8
       `).all(today),
@@ -614,7 +616,7 @@ function buildDashboard(user, context) {
     const teamAttendance = employeeIds.length ? db.prepare(`
       SELECT e.full_name AS name, e.employee_id AS employeeId, a.attendance_date AS date,
              e.photo_url AS photoUrl, a.check_in AS checkIn, a.check_out AS checkOut,
-             a.worked_minutes AS workedMinutes
+             a.worked_minutes AS workedMinutes, a.break_minutes AS breakMinutes
       FROM attendance_records a JOIN employees e ON e.id = a.employee_id
       WHERE a.attendance_date = ? AND e.id IN (${placeholders}) ORDER BY a.check_in DESC
     `).all(today, ...employeeIds) : [];
@@ -1470,14 +1472,34 @@ function analyticsPeriodKeys(range, today) {
   return keys;
 }
 
-function attendanceAnalyticsFor(user, range, employeeRowId, context) {
+function attendanceAnalyticsFor(user, range, employeeRowId, teamRowId, context) {
   if (!["day", "month", "year"].includes(range)) fail(400, "Analytics range must be day, month, or year.");
   let selectedEmployeeId = employeeRowId;
+  let selectedTeamId = teamRowId;
   if (selectedEmployeeId !== null) {
     selectedEmployeeId = requiredPositiveInteger(selectedEmployeeId, "Employee ID");
     if (!canAccessEmployee(user, selectedEmployeeId)) fail(403, "This employee is outside your authorized attendance view.");
   } else if (user.role === "employee") {
     selectedEmployeeId = getEmployeeForUser(user).id;
+  }
+  if (selectedTeamId !== null) {
+    selectedTeamId = requiredPositiveInteger(selectedTeamId, "Team ID");
+    if (!db.prepare("SELECT id FROM teams WHERE id = ?").get(selectedTeamId)) fail(404, "Team not found.");
+    if (user.role === "team_lead") {
+      const team = db.prepare(`
+        SELECT 1 FROM team_members lead
+        JOIN team_members member ON member.team_id = lead.team_id
+        WHERE lead.employee_id = ? AND member.team_id = ?
+        LIMIT 1
+      `).get(user.employee_row_id, selectedTeamId);
+      if (!team) fail(403, "This team is outside your assigned teams.");
+    } else if (!["ceo", "hr"].includes(user.role)) {
+      fail(403, "You cannot filter attendance analytics by team.");
+    }
+  }
+  if (selectedEmployeeId !== null && selectedTeamId !== null) {
+    const employeeTeam = db.prepare("SELECT team_id FROM employees WHERE id = ?").get(selectedEmployeeId);
+    if (employeeTeam?.team_id !== selectedTeamId) fail(400, "The selected employee is outside this team.");
   }
 
   const settings = settingsObject();
@@ -1494,6 +1516,9 @@ function attendanceAnalyticsFor(user, range, employeeRowId, context) {
   if (selectedEmployeeId !== null) {
     scope = " AND a.employee_id = ?";
     params.push(selectedEmployeeId);
+  } else if (selectedTeamId !== null) {
+    scope = " AND e.team_id = ?";
+    params.push(selectedTeamId);
   } else if (user.role === "team_lead") {
     const visible = listVisibleEmployees(user).map((employee) => employee.id);
     if (!visible.length) return { range, employeeId: null, today, data: keys.map((key) => ({ key, averageMinutes: null, records: 0 })) };
@@ -1519,6 +1544,7 @@ function attendanceAnalyticsFor(user, range, employeeRowId, context) {
   return {
     range,
     employeeId: selectedEmployeeId,
+    teamId: selectedTeamId,
     today,
     data: keys.map((key) => {
       const row = byKey.get(key);
@@ -1975,12 +2001,14 @@ async function route(req, res, context, body, url) {
   if (method === "GET" && path === "/api/attendance/analytics") {
     const user = requireUser(context);
     const selected = url.searchParams.get("employeeId");
+    const selectedTeam = url.searchParams.get("teamId");
     return {
       status: 200,
       body: attendanceAnalyticsFor(
         user,
         url.searchParams.get("range") || "day",
         selected ? selected : null,
+        selectedTeam ? selectedTeam : null,
         context,
       ),
     };
@@ -3229,7 +3257,7 @@ const server = createServer(async (req, res) => {
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   res.setHeader("Cache-Control", "no-store");
   if (isProduction) {
-    res.setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob: https://images.unsplash.com; frame-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    res.setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob: https://images.unsplash.com; frame-src 'self' blob: data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
     res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   }
   try {

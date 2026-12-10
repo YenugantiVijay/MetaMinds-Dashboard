@@ -18,6 +18,7 @@ type AnalyticsRange = "day" | "month" | "year";
 type AnalyticsResponse = {
   range: AnalyticsRange;
   employeeId: number | null;
+  teamId: number | null;
   today: string;
   data: Array<{ key: string; averageMinutes: number | null; records: number }>;
 };
@@ -35,14 +36,12 @@ function labelFor(key: string, range: AnalyticsRange) {
 
 export function AttendanceAnalyticsChart({
   people,
-  selectedEmployeeId,
-  onEmployeeChange,
 }: {
   people: NonNullable<Dashboard["activePeople"]>;
-  selectedEmployeeId: number | null;
-  onEmployeeChange: (employeeId: number | null) => void;
 }) {
   const [range, setRange] = useState<AnalyticsRange>("day");
+  const [selectedTeamId, setSelectedTeamId] = useState<number | null>(null);
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
   const [analytics, setAnalytics] = useState<AnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -51,15 +50,17 @@ export function AttendanceAnalyticsChart({
     setLoading(true);
     setError("");
     try {
-      const query = selectedEmployeeId ? `&employeeId=${selectedEmployeeId}` : "";
-      const response = await api<AnalyticsResponse>(`/api/attendance/analytics?range=${range}${query}`);
+      const params = new URLSearchParams({ range });
+      if (selectedTeamId) params.set("teamId", String(selectedTeamId));
+      if (selectedEmployeeId) params.set("employeeId", String(selectedEmployeeId));
+      const response = await api<AnalyticsResponse>(`/api/attendance/analytics?${params.toString()}`);
       setAnalytics(response);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Attendance analytics could not be loaded.");
     } finally {
       setLoading(false);
     }
-  }, [range, selectedEmployeeId]);
+  }, [range, selectedTeamId, selectedEmployeeId]);
 
   useEffect(() => {
     void load();
@@ -72,24 +73,61 @@ export function AttendanceAnalyticsChart({
   })), [analytics?.data, range]);
 
   const selectedPerson = people.find((person) => person.id === selectedEmployeeId);
+  const selectedTeam = people.find((person) => person.teamId === selectedTeamId)?.team;
+  const teamOptions = useMemo(() => {
+    const teams = new Map<number, string>();
+    for (const person of people) {
+      if (person.teamId && person.team) teams.set(person.teamId, person.team);
+    }
+    return [...teams.entries()].map(([id, name]) => ({ id, name })).sort((left, right) =>
+      left.name.localeCompare(right.name),
+    );
+  }, [people]);
+  const employeeOptions = useMemo(
+    () => selectedTeamId
+      ? people.filter((person) => person.teamId === selectedTeamId)
+      : people,
+    [people, selectedTeamId],
+  );
   const hasData = chartData.some((item) => item.records > 0);
+
+  function changeTeam(value: string) {
+    setSelectedTeamId(value ? Number(value) : null);
+    setSelectedEmployeeId(null);
+  }
 
   return (
     <section className="panel attendance-analytics-panel">
       <div className="attendance-analytics-heading">
         <div>
           <p className="eyebrow">ATTENDANCE ANALYTICS</p>
-          <h2>{selectedPerson ? `${selectedPerson.name} · attendance` : "Company attendance average"}</h2>
-          <p>Average recorded work hours across the selected period.</p>
+          <h2>
+            {selectedPerson
+              ? `${selectedPerson.name} · attendance`
+              : selectedTeam
+              ? `${selectedTeam} · team attendance`
+              : "All employees · attendance average"}
+          </h2>
+          <p>Average recorded work hours across the selected team or employee.</p>
         </div>
         <div className="attendance-analytics-controls">
           <select
+            aria-label="Team for attendance analytics"
+            value={selectedTeamId ?? ""}
+            onChange={(event) => changeTeam(event.target.value)}
+          >
+            <option value="">All teams</option>
+            {teamOptions.map((team) => (
+              <option key={team.id} value={team.id}>{team.name}</option>
+            ))}
+          </select>
+          <select
             aria-label="Employee for attendance analytics"
             value={selectedEmployeeId ?? ""}
-            onChange={(event) => onEmployeeChange(event.target.value ? Number(event.target.value) : null)}
+            onChange={(event) => setSelectedEmployeeId(event.target.value ? Number(event.target.value) : null)}
           >
             <option value="">All employees</option>
-            {people.map((person) => (
+            {employeeOptions.map((person) => (
               <option key={person.id} value={person.id}>{person.name}</option>
             ))}
           </select>
