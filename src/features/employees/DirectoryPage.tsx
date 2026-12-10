@@ -207,8 +207,8 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
                         />
                         <span>
                           <strong>{person.name}</strong>
-                        </button>
-                      </span>
+                        </span>
+                      </button>
                     </td>
                     <td className="muted-cell">{person.employeeId}</td>
                     <td className="capitalize">{person.employmentType}</td>
