@@ -160,6 +160,11 @@ export type Dashboard = {
     role: string;
     employmentType: EmploymentType;
     photoUrl?: string | null;
+    accountActive: number;
+    status: "active" | "inactive" | "leave" | "leave_pending" | "sick_leave" | "sick_leave_pending" | "casual_leave" | "casual_leave_pending" | "personal_leave" | "personal_leave_pending" | "annual_leave" | "annual_leave_pending" | "unpaid_leave" | "unpaid_leave_pending";
+    statusLabel: string;
+    leaveType?: string | null;
+    leaveStatus?: string | null;
   }>;
   present?: number;
   pendingApplications?: number;
