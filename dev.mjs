@@ -6,11 +6,13 @@ import path from "node:path";
 const isWin = process.platform === "win32";
 const localVitePath = path.resolve("node_modules", "vite", "bin", "vite.js");
 const hasLocalVite = fs.existsSync(localVitePath);
+const apiPort = process.env.PORT || "3001";
+const appPort = process.env.VITE_PORT || "5173";
 
 console.log("\x1b[36m%s\x1b[0m", "====================================================");
 console.log("\x1b[36m%s\x1b[0m", " Starting MetaMinds Portal (Server + Client)        ");
-console.log("\x1b[36m%s\x1b[0m", " Backend API : http://localhost:3001                ");
-console.log("\x1b[36m%s\x1b[0m", " Frontend App: http://localhost:5173                ");
+console.log("\x1b[36m%s\x1b[0m", ` Backend API : http://localhost:${apiPort}                `);
+console.log("\x1b[36m%s\x1b[0m", ` Frontend App: http://localhost:${appPort}                `);
 console.log("\x1b[36m%s\x1b[0m", "====================================================");
 
 let shuttingDown = false;

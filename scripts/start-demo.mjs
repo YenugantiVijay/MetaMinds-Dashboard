@@ -15,8 +15,10 @@ const demo = spawn(process.execPath, ["dev.mjs"], {
     DATA_DIR: demoDataDir,
     NODE_ENV: "development",
     HOST: "127.0.0.1",
-    PORT: "3001",
-    APP_URL: "http://localhost:5173",
+    PORT: "3002",
+    VITE_PORT: "5174",
+    VITE_API_PROXY_TARGET: "http://127.0.0.1:3002",
+    APP_URL: "http://localhost:5174",
   },
   stdio: "inherit",
 });
