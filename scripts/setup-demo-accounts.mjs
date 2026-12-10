@@ -48,22 +48,22 @@ try {
 const year = new Date().getFullYear();
 const accounts = [
   { role: "ceo", label: "CEO", name: "Demo CEO", email: "ceo@demo.local", password: "CeoDemo@1234" },
-  { role: "team_lead", label: "Team Lead", name: "Demo Team Lead", email: "lead@demo.local", password: "LeadDemo@1234", employeeId: makeCompanyEmployeeId(year, "9001"), position: "Engineering Team Lead" },
-  { role: "team_lead", label: "Team Lead 2", name: "Demo Product Lead", email: "lead2@demo.local", password: "LeadTwoDemo@1234", employeeId: makeCompanyEmployeeId(year, "9003"), position: "Product Team Lead" },
-  { role: "employee", label: "Employee", name: "Demo Employee", email: "employee@demo.local", password: "EmployeeDemo@1234", employeeId: makeCompanyEmployeeId(year, "9002"), position: "Software Engineer" },
+  { role: "team_lead", label: "Team Lead", name: "Demo Team Lead", email: "lead@demo.local", password: "LeadDemo@1234", employeeId: makeCompanyEmployeeId(year, "9001"), position: "Engineering Team Lead", photoUrl: "https://images.unsplash.com/photo-1560250097-0b93528c311a?auto=format&fit=crop&w=160&q=80" },
+  { role: "team_lead", label: "Team Lead 2", name: "Demo Product Lead", email: "lead2@demo.local", password: "LeadTwoDemo@1234", employeeId: makeCompanyEmployeeId(year, "9003"), position: "Product Team Lead", photoUrl: "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=160&q=80" },
+  { role: "employee", label: "Employee", name: "Demo Employee", email: "employee@demo.local", password: "EmployeeDemo@1234", employeeId: makeCompanyEmployeeId(year, "9002"), position: "Software Engineer", photoUrl: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=160&q=80" },
 ];
 
 const demoMembers = [
-  { name: "Demo Employee", email: "employee@demo.local", phone: "+91 98765 41000", position: "Software Engineer", employeeId: makeCompanyEmployeeId(year, "9002"), active: 1, checkIn: "09:45", checkOut: "18:15", breakMinutes: 30 },
-  { name: "Aarav Mehta", email: "aarav.demo@demo.local", phone: "+91 98765 41001", position: "Frontend Engineer", employeeId: makeCompanyEmployeeId(year, "9101"), active: 1, checkIn: "09:10", checkOut: "18:20", breakMinutes: 30 },
-  { name: "Maya Rao", email: "maya.demo@demo.local", phone: "+91 98765 41002", position: "Backend Engineer", employeeId: makeCompanyEmployeeId(year, "9102"), active: 1, checkIn: "10:20", checkOut: "18:05", breakMinutes: 25 },
-  { name: "Ravi Kumar", email: "ravi.demo@demo.local", phone: "+91 98765 41003", position: "QA Engineer", employeeId: makeCompanyEmployeeId(year, "9103"), active: 1, leaveType: "Sick leave", leaveStatus: "approved" },
-  { name: "Sneha Patel", email: "sneha.demo@demo.local", phone: "+91 98765 41004", position: "UX Designer", employeeId: makeCompanyEmployeeId(year, "9104"), active: 1, leaveType: "Casual leave", leaveStatus: "pending" },
-  { name: "Kiran Reddy", email: "kiran.demo@demo.local", phone: "+91 98765 41005", position: "Support Engineer", employeeId: makeCompanyEmployeeId(year, "9105"), active: 0 },
-  { name: "Nisha Sharma", email: "nisha.demo@demo.local", phone: "+91 98765 41006", position: "Product Analyst", employeeId: makeCompanyEmployeeId(year, "9106"), active: 1, checkIn: "09:35", checkOut: "17:50", breakMinutes: 40 },
-  { name: "Rahul Verma", email: "rahul.demo@demo.local", phone: "+91 98765 41007", position: "DevOps Engineer", employeeId: makeCompanyEmployeeId(year, "9107"), active: 1, leaveType: "Annual leave", leaveStatus: "approved" },
-  { name: "Priya Nair", email: "priya.demo@demo.local", phone: "+91 98765 41008", position: "Business Analyst", employeeId: makeCompanyEmployeeId(year, "9108"), active: 1, checkIn: "10:05", checkOut: "18:25", breakMinutes: 20 },
-  { name: "Arjun Singh", email: "arjun.demo@demo.local", phone: "+91 98765 41009", position: "Content Strategist", employeeId: makeCompanyEmployeeId(year, "9109"), active: 1, leaveType: "Unpaid leave", leaveStatus: "pending" },
+  { name: "Demo Employee", email: "employee@demo.local", phone: "+91 98765 41000", position: "Software Engineer", employeeId: makeCompanyEmployeeId(year, "9002"), active: 1, checkIn: "09:45", checkOut: "18:15", breakMinutes: 30, photoUrl: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=160&q=80" },
+  { name: "Aarav Mehta", email: "aarav.demo@demo.local", phone: "+91 98765 41001", position: "Frontend Engineer", employeeId: makeCompanyEmployeeId(year, "9101"), active: 1, checkIn: "09:10", checkOut: "18:20", breakMinutes: 30, photoUrl: "https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=160&q=80" },
+  { name: "Maya Rao", email: "maya.demo@demo.local", phone: "+91 98765 41002", position: "Backend Engineer", employeeId: makeCompanyEmployeeId(year, "9102"), active: 1, checkIn: "10:20", checkOut: "18:05", breakMinutes: 25, photoUrl: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=160&q=80" },
+  { name: "Ravi Kumar", email: "ravi.demo@demo.local", phone: "+91 98765 41003", position: "QA Engineer", employeeId: makeCompanyEmployeeId(year, "9103"), active: 1, leaveType: "Sick leave", leaveStatus: "approved", photoUrl: "https://images.unsplash.com/photo-1527980965255-d3b416303d12?auto=format&fit=crop&w=160&q=80" },
+  { name: "Sneha Patel", email: "sneha.demo@demo.local", phone: "+91 98765 41004", position: "UX Designer", employeeId: makeCompanyEmployeeId(year, "9104"), active: 1, leaveType: "Casual leave", leaveStatus: "pending", photoUrl: "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=160&q=80" },
+  { name: "Kiran Reddy", email: "kiran.demo@demo.local", phone: "+91 98765 41005", position: "Support Engineer", employeeId: makeCompanyEmployeeId(year, "9105"), active: 0, photoUrl: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=160&q=80" },
+  { name: "Nisha Sharma", email: "nisha.demo@demo.local", phone: "+91 98765 41006", position: "Product Analyst", employeeId: makeCompanyEmployeeId(year, "9106"), active: 1, checkIn: "09:35", checkOut: "17:50", breakMinutes: 40, photoUrl: "https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=160&q=80" },
+  { name: "Rahul Verma", email: "rahul.demo@demo.local", phone: "+91 98765 41007", position: "DevOps Engineer", employeeId: makeCompanyEmployeeId(year, "9107"), active: 1, leaveType: "Annual leave", leaveStatus: "approved", photoUrl: "https://images.unsplash.com/photo-1507591064344-4c6ce51588c9?auto=format&fit=crop&w=160&q=80" },
+  { name: "Priya Nair", email: "priya.demo@demo.local", phone: "+91 98765 41008", position: "Business Analyst", employeeId: makeCompanyEmployeeId(year, "9108"), active: 1, checkIn: "10:05", checkOut: "18:25", breakMinutes: 20, photoUrl: "https://images.unsplash.com/photo-1531123897727-8f129e1688ce?auto=format&fit=crop&w=160&q=80" },
+  { name: "Arjun Singh", email: "arjun.demo@demo.local", phone: "+91 98765 41009", position: "Content Strategist", employeeId: makeCompanyEmployeeId(year, "9109"), active: 1, leaveType: "Unpaid leave", leaveStatus: "pending", photoUrl: "https://images.unsplash.com/photo-1552058544-f2b08422138a?auto=format&fit=crop&w=160&q=80" },
 ];
 
 try {
@@ -85,13 +85,13 @@ try {
       `).get(account.email, hashPassword(account.password), account.role).id);
       if (!account.employeeId) continue;
       account.employeeRowId = Number(db.prepare(`
-        INSERT INTO employees(user_id, employee_id, full_name, employment_type, position, department_id, team_id, proposed_joining_date)
-        VALUES (?, ?, ?, 'employee', ?, ?, ?, ?)
+        INSERT INTO employees(user_id, employee_id, full_name, employment_type, position, department_id, team_id, proposed_joining_date, photo_url)
+        VALUES (?, ?, ?, 'employee', ?, ?, ?, ?, ?)
         ON CONFLICT(user_id) DO UPDATE SET employee_id = excluded.employee_id, full_name = excluded.full_name,
           employment_type = excluded.employment_type, position = excluded.position, department_id = excluded.department_id,
-          team_id = excluded.team_id
+          team_id = excluded.team_id, photo_url = excluded.photo_url
         RETURNING id
-      `).get(account.userId, account.employeeId, account.name, account.position, departmentId, teamId, `${year}-01-01`).id);
+      `).get(account.userId, account.employeeId, account.name, account.position, departmentId, teamId, `${year}-01-01`, account.photoUrl ?? null).id);
       db.prepare(`
         INSERT INTO team_members(team_id, employee_id) VALUES (?, ?)
         ON CONFLICT(employee_id) DO UPDATE SET team_id = excluded.team_id
@@ -138,15 +138,16 @@ try {
       member.employeeRowId = Number(db.prepare(`
         INSERT INTO employees(
           user_id, employee_id, full_name, employment_type, position,
-          department_id, team_id, proposed_joining_date
+          department_id, team_id, proposed_joining_date, photo_url
         )
-        VALUES (?, ?, ?, 'employee', ?, ?, ?, ?)
+        VALUES (?, ?, ?, 'employee', ?, ?, ?, ?, ?)
         ON CONFLICT(user_id) DO UPDATE SET
           employee_id = excluded.employee_id,
           full_name = excluded.full_name,
           position = excluded.position,
           department_id = excluded.department_id,
-          team_id = excluded.team_id
+          team_id = excluded.team_id,
+          photo_url = excluded.photo_url
         RETURNING id
       `).get(
         member.userId,
@@ -156,6 +157,7 @@ try {
         departmentId,
         teamId,
         `${year}-01-01`,
+        member.photoUrl,
       ).id);
       db.prepare(`
         INSERT INTO team_members(team_id, employee_id) VALUES (?, ?)

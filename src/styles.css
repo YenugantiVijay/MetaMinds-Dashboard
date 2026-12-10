@@ -699,9 +699,15 @@ textarea:focus-visible {
 }
 .people-status-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   margin-top: 16px;
+}
+.people-status-secondary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
 }
 .people-status-group {
   min-width: 0;
@@ -743,6 +749,13 @@ textarea:focus-visible {
   display: grid;
   gap: 7px;
 }
+.people-status-profiles-active {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.people-status-profiles-compact {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .people-status-profile {
   display: flex;
   width: 100%;
@@ -755,6 +768,80 @@ textarea:focus-visible {
   color: inherit;
   text-align: left;
   transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+.people-status-profile-active {
+  display: grid;
+  grid-template-columns: 42px minmax(140px, 0.8fr) minmax(180px, 1.25fr) minmax(180px, 0.9fr);
+  align-items: center;
+  gap: 12px;
+  min-height: 76px;
+  padding: 10px 12px;
+}
+.people-status-profile-active .people-status-avatar {
+  flex-basis: 42px;
+}
+.people-status-profile-active .people-status-avatar-image {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+}
+.people-status-active-timeline {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+.people-status-active-timeline-bar {
+  display: flex;
+  width: 100%;
+  height: 12px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: #edf2f6;
+}
+.people-status-active-timeline-bar > i {
+  display: block;
+  height: 100%;
+}
+.people-status-active-timeline-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: #8492a2;
+  font-size: 8.5px;
+  font-weight: 700;
+}
+.people-status-active-timeline-labels span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.people-status-active-timeline-labels i {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+}
+.people-status-active-times {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+.people-status-active-times > span {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+.people-status-active-times small {
+  color: #8b97a6;
+  font-size: 8.5px;
+  font-weight: 700;
+}
+.people-status-active-times strong {
+  overflow: hidden;
+  color: #3f5268;
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .people-status-profile:hover,
 .people-status-profile:focus-visible {
@@ -923,8 +1010,18 @@ textarea:focus-visible {
 }
 
 @media (max-width: 920px) {
-  .people-status-grid {
+  .people-status-secondary-grid {
     grid-template-columns: 1fr;
+  }
+  .people-status-profiles-active,
+  .people-status-profiles-compact {
+    grid-template-columns: 1fr;
+  }
+  .people-status-profile-active {
+    grid-template-columns: 42px minmax(120px, 0.8fr) 1fr;
+  }
+  .people-status-active-times {
+    grid-column: 2 / -1;
   }
   .attendance-analytics-heading {
     flex-direction: column;
@@ -950,6 +1047,13 @@ textarea:focus-visible {
   }
   .attendance-analytics-chart {
     height: 250px;
+  }
+  .people-status-profile-active {
+    grid-template-columns: 42px minmax(0, 1fr);
+  }
+  .people-status-active-timeline,
+  .people-status-active-times {
+    grid-column: 1 / -1;
   }
 }
 .legend-role {
@@ -9176,3 +9280,39 @@ textarea {
 
 .hub-calendar-header .calendar-today-caption { font-size: .81rem; color: #275a9b; margin-top: 7px; }
 .hub-calendar-header .calendar-today-caption strong { color: #134c99; font-weight: 750; }
+
+/* One type system across the portal; monospace remains reserved for IDs and credentials. */
+body * {
+  font-family: inherit !important;
+}
+body {
+  font-feature-settings: "kern" 1, "liga" 1;
+  font-kerning: normal;
+  letter-spacing: -0.006em;
+}
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  font-weight: 760;
+}
+p {
+  line-height: 1.55;
+}
+button,
+input,
+select,
+textarea {
+  font-weight: 620;
+}
+code,
+pre,
+.dummy-meta-pill span,
+.dummy-pwd-badge code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  font-variant-numeric: tabular-nums;
+}
