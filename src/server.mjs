@@ -3488,14 +3488,30 @@ setInterval(() => {
   void drainOutbox();
 }, 60_000).unref();
 void drainOutbox();
+server.on("error", (error) => {
+  if (error?.code === "EADDRINUSE") {
+    console.error(`MetaMinds Pvt. Ltd. portal API cannot start because ${host}:${port} is already in use (EADDRINUSE).`);
+  } else {
+    console.error("MetaMinds Pvt. Ltd. portal API failed to start.", error);
+  }
+  try {
+    db.close();
+  } catch {}
+  process.exit(1);
+});
+
 server.listen(port, host, () => {
   console.log(`MetaMinds Pvt. Ltd. portal API listening on http://localhost:${port}`);
   if (!smtpConfiguration().configured) console.log(smtpConfiguration().message);
 });
 
-for (const signal of ["SIGINT", "SIGTERM"]) {
+let serverShuttingDown = false;
+for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"]) {
   process.on(signal, async () => {
+    if (serverShuttingDown) return;
+    serverShuttingDown = true;
     server.close();
+    server.closeAllConnections?.();
     await delay(50);
     db.close();
     process.exit(0);
