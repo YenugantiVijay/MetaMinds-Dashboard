@@ -20,14 +20,48 @@ function readFileAsDataUrl(file: File): Promise<string> {
 }
 
 type Profile = {
-  employeeId: string; fullName: string; email: string; position: string;
+  employeeId: string;
+  fullName: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  position: string;
+  employmentType: string;
+  department: string;
+  proposedJoiningDate: string;
+  workMode: string;
+  education: string;
+  createdAt: string | null;
   photoUrl: string | null;
-  phone: string; address: string; emergencyName: string; emergencyRelationship: string;
-  emergencyPhone: string; updatedAt: string | null;
+  phone: string;
+  discussedSalary: string;
+  address: string;
+  emergencyName: string;
+  emergencyRelationship: string;
+  emergencyPhone: string;
+  updatedAt: string | null;
 };
 const empty: Profile = {
-  employeeId: "", fullName: "", email: "", position: "", photoUrl: null, phone: "", address: "",
-  emergencyName: "", emergencyRelationship: "", emergencyPhone: "", updatedAt: null,
+  employeeId: "",
+  fullName: "",
+  firstName: "",
+  lastName: "",
+  email: "",
+  position: "",
+  employmentType: "",
+  department: "",
+  proposedJoiningDate: "",
+  workMode: "",
+  education: "",
+  createdAt: null,
+  photoUrl: null,
+  phone: "",
+  discussedSalary: "",
+  address: "",
+  emergencyName: "",
+  emergencyRelationship: "",
+  emergencyPhone: "",
+  updatedAt: null,
 };
 export function EmployeeProfilePage({ user, notify, onPhotoChange }: {
   user: User; notify: NotifyFn; onPhotoChange?: (photoUrl: string | null) => void;
@@ -42,6 +76,80 @@ export function EmployeeProfilePage({ user, notify, onPhotoChange }: {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraVideoRef = useRef<HTMLVideoElement>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraError, setCameraError] = useState("");
+
+  function stopCamera() {
+    cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+    cameraStreamRef.current = null;
+    if (cameraVideoRef.current) cameraVideoRef.current.srcObject = null;
+    setCameraOpen(false);
+  }
+
+  useEffect(() => () => {
+    cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+  }, []);
+
+  async function openCamera() {
+    setCameraError("");
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError("Camera access is unavailable. Use HTTPS or localhost, or upload a photo instead.");
+      setCameraOpen(true);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 1280 } },
+      });
+      cameraStreamRef.current = stream;
+      setCameraOpen(true);
+      requestAnimationFrame(() => {
+        if (cameraVideoRef.current) {
+          cameraVideoRef.current.srcObject = stream;
+          void cameraVideoRef.current.play().catch(() => undefined);
+        }
+      });
+    } catch (cause) {
+      const name = cause instanceof DOMException ? cause.name : "";
+      setCameraError(name === "NotAllowedError"
+        ? "Camera permission was denied. Allow camera access in your browser settings and try again."
+        : name === "NotFoundError"
+          ? "No camera was found on this device. You can upload an existing photo instead."
+          : "Could not open the camera. Check that it is not being used by another application.");
+      setCameraOpen(true);
+    }
+  }
+
+  function capturePhoto() {
+    const video = cameraVideoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      setCameraError("The camera is not ready yet. Please wait a moment and try again.");
+      return;
+    }
+    const canvas = document.createElement("canvas");
+    const maxSide = 1200;
+    const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    const context = canvas.getContext("2d");
+    if (!context) {
+      setCameraError("Could not capture the photo. Please use the upload option instead.");
+      return;
+    }
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        setCameraError("Could not create the photo. Please try again.");
+        return;
+      }
+      const file = new File([blob], `employee-profile-${Date.now()}.jpg`, { type: "image/jpeg" });
+      stopCamera();
+      void uploadPhoto(file);
+    }, "image/jpeg", 0.88);
+  }
 
   const load = useCallback(async () => {
     try {
@@ -113,10 +221,8 @@ export function EmployeeProfilePage({ user, notify, onPhotoChange }: {
     try {
       await api("/api/me/profile", { method: "POST", body: JSON.stringify({
         phone: form.phone, address: form.address,
-        emergencyName: form.emergencyName, emergencyRelationship: form.emergencyRelationship,
-        emergencyPhone: form.emergencyPhone,
       }) });
-      notify("Your contact and emergency details were saved.");
+      notify("Your address and mobile number were saved.");
       await load();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to save profile."); }
     finally { setSaving(false); }
@@ -210,6 +316,16 @@ export function EmployeeProfilePage({ user, notify, onPhotoChange }: {
                 variant="secondary"
                 className="photo-upload-btn"
                 disabled={photoSaving}
+                onClick={() => void openCamera()}
+              >
+                <Camera size={14} aria-hidden="true" />
+                Open camera
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                className="photo-upload-btn"
+                disabled={photoSaving}
                 onClick={() => fileInputRef.current?.click()}
               >
                 <Upload size={14} aria-hidden="true" />
@@ -237,6 +353,33 @@ export function EmployeeProfilePage({ user, notify, onPhotoChange }: {
           </div>
         </div>
       </section>
+      {cameraOpen && (
+        <div
+          role="presentation"
+          onClick={(event) => { if (event.target === event.currentTarget) stopCamera(); }}
+          style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,.72)", display: "grid", placeItems: "center", padding: 16 }}
+        >
+          <section role="dialog" aria-modal="true" aria-labelledby="employee-camera-title" className="hub-card" style={{ width: "min(100%, 560px)", maxHeight: "90vh", overflow: "auto" }}>
+            <div className="hub-card-title" style={{ justifyContent: "space-between" }}>
+              <div><h2 id="employee-camera-title">Take profile photo</h2><p>Position your face in the frame and capture a photo.</p></div>
+              <Button type="button" variant="quiet" onClick={stopCamera}><X size={16} /> Close</Button>
+            </div>
+            {cameraError ? <p role="alert" className="form-error-banner">{cameraError}</p> : null}
+            <video
+              ref={cameraVideoRef}
+              autoPlay
+              muted
+              playsInline
+              aria-label="Live camera preview"
+              style={{ display: cameraStreamRef.current ? "block" : "none", width: "100%", maxHeight: "55vh", objectFit: "cover", borderRadius: 12, background: "#111" }}
+            />
+            <div className="hub-save-actions" style={{ justifyContent: "flex-end", marginTop: 16 }}>
+              <Button type="button" variant="secondary" onClick={stopCamera}>Cancel</Button>
+              <Button type="button" onClick={capturePhoto} disabled={!cameraStreamRef.current}> <Camera size={16} /> Capture photo</Button>
+            </div>
+          </section>
+        </div>
+      )}
       <form className="hub-profile-grid" onSubmit={save}>
         <section className="hub-card">
           <div className="hub-card-title"><UserRound size={19} aria-hidden="true"/><div><h2>Personal information</h2><p>Your official company identity is verified by management.</p></div></div>
@@ -249,6 +392,22 @@ export function EmployeeProfilePage({ user, notify, onPhotoChange }: {
           <p className="hub-footnote"><ShieldCheck size={15}/> Identity, job title and company email changes require verification by management.</p>
         </section>
         <section className="hub-card">
+          <div className="hub-card-title"><BriefcaseBusiness size={19} aria-hidden="true"/><div><h2>Employment information</h2><p>Details provided during employee registration.</p></div></div>
+          <div className="hub-form-grid">
+            <label>Employment category<input value={form.employmentType === "intern" ? "Internship" : form.employmentType === "employee" ? "Full-Time Employee" : ""} readOnly /></label>
+            <label>Department<input value={form.department} readOnly /></label>
+            <label>Preferred work mode<input value={form.workMode === "onsite" ? "On-site" : form.workMode === "remote" ? "Remote" : form.workMode === "hybrid" ? "Hybrid" : ""} readOnly /></label>
+            <label>Joining date<input value={form.proposedJoiningDate || ""} readOnly /></label>
+            <label className="hub-field-wide">Discussed monthly salary<input value={form.discussedSalary} readOnly /></label>
+          </div>
+        </section>
+        <section className="hub-card">
+          <div className="hub-card-title"><ShieldCheck size={19} aria-hidden="true"/><div><h2>Educational qualification</h2><p>Qualification summary supplied during registration.</p></div></div>
+          <div className="hub-form-grid">
+            <label className="hub-field-wide">Highest educational qualification<textarea rows={3} value={form.education} readOnly /></label>
+          </div>
+        </section>
+        <section className="hub-card">
           <div className="hub-card-title"><Phone size={19} aria-hidden="true"/><div><h2>Contact information</h2><p>Where the company can reach you.</p></div></div>
           <div className="hub-form-grid">
             <label>Phone number<input type="tel" maxLength={20} value={form.phone} onChange={(event)=>update("phone",event.target.value)} placeholder="+91 98765 43210" /></label>
@@ -258,21 +417,21 @@ export function EmployeeProfilePage({ user, notify, onPhotoChange }: {
         <section className="hub-card">
           <div className="hub-card-title"><MapPin size={19} aria-hidden="true"/><div><h2>Emergency contact</h2><p>A trusted contact in case of an emergency.</p></div></div>
           <div className="hub-form-grid">
-            <label>Contact name<input maxLength={100} value={form.emergencyName} onChange={(event)=>update("emergencyName",event.target.value)} placeholder="Full name" /></label>
-            <label>Relationship<input maxLength={50} value={form.emergencyRelationship} onChange={(event)=>update("emergencyRelationship",event.target.value)} placeholder="e.g. Parent, spouse" /></label>
-            <label>Contact number<input type="tel" maxLength={20} value={form.emergencyPhone} onChange={(event)=>update("emergencyPhone",event.target.value)} placeholder="Contact phone number" /></label>
+            <label>Contact name<input value={form.emergencyName} readOnly aria-readonly="true" /></label>
+            <label>Relationship<input value={form.emergencyRelationship} readOnly aria-readonly="true" /></label>
+            <label>Contact number<input type="tel" value={form.emergencyPhone} readOnly aria-readonly="true" /></label>
           </div>
         </section>
         <section className="hub-card">
           <div className="hub-card-title"><FileLock2 size={19} aria-hidden="true"/><div><h2>Documents &amp; certificates</h2><p>Protected employment verification</p></div></div>
           <div className="hub-restricted">
             <ShieldCheck size={24} aria-hidden="true" />
-            <div><strong>Private document collection</strong><p>Certificates, PAN, bank details and identity proof require a dedicated encrypted upload and authorized verification workflow. This portal does not accept these sensitive documents through ordinary profile fields.</p></div>
+            <div><strong>Private document collection</strong><p>Your education certificates and identity documents submitted during registration remain in encrypted verification storage for authorized reviewers. For privacy, these sensitive files are not displayed in your employee profile.</p></div>
           </div>
-          <p className="hub-footnote">For verified updates, contact your authorized administrator. Do not send identity documents through public forms.</p>
+          <p className="hub-footnote">For document access or verified corrections, contact your authorized administrator. Do not send identity documents through public forms.</p>
         </section>
         <div className="hub-save-bar">
-          <div><BriefcaseBusiness size={17} aria-hidden="true"/> Changes are recorded with an audit event.</div>
+          <div><BriefcaseBusiness size={17} aria-hidden="true"/> Only your address and mobile number can be edited here. Profile photo can be changed above.</div>
           <div className="hub-save-actions">
             <Button type="button" variant="secondary" onClick={()=>{setForm(original);setError("");}} disabled={saving}>Discard</Button>
             <Button type="submit" disabled={saving}><Save size={16} aria-hidden="true"/> {saving?"Saving…":"Save Changes"}</Button>

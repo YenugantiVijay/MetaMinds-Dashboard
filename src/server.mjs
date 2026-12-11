@@ -1145,6 +1145,7 @@ function createApplication(body, context) {
   if (!["employee", "intern"].includes(employmentType)) fail(400, "Choose employee or intern.");
   const position = requiredString(body.position, "Requested position", 120, 2);
   const department = typeof body.department === "string" ? body.department.trim().slice(0, 100) : "";
+  const workMode = ["hybrid", "onsite", "remote"].includes(body.workMode) ? body.workMode : "hybrid";
   const proposedJoiningDate = (typeof body.proposedJoiningDate === "string" && body.proposedJoiningDate.trim())
     ? validDate(body.proposedJoiningDate, "Proposed joining date")
     : currentDateInZone();
@@ -1223,10 +1224,10 @@ function createApplication(body, context) {
     const result = db.prepare(`
       INSERT INTO employee_applications(
         reference, full_name, first_name, last_name, email, mobile, phone, employment_type,
-        position, department, proposed_joining_date, education, discussed_salary,
+        position, department, proposed_joining_date, education, discussed_salary, work_mode,
         privacy_acknowledged_at, password_hash, email_verified_at, phone_verified_at, photo_url, invitation_id
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       reference,
       fullName,
@@ -1241,6 +1242,7 @@ function createApplication(body, context) {
       proposedJoiningDate,
       education,
       discussedSalary,
+      workMode,
       timestamp(),
       passwordHash,
       verification.email_verified_at,
@@ -1323,17 +1325,77 @@ function approveApplication(user, applicationId) {
     const existingEmp = db.prepare("SELECT id FROM employees WHERE user_id = ? OR employee_id = ?").get(userRowId, employeeId);
     if (existingEmp) {
       db.prepare(`
-        UPDATE employees SET employee_id = ?, full_name = ?, employment_type = ?, position = ?, department_id = ?, proposed_joining_date = ?, photo_url = ?
-        WHERE id = ?
-      `).run(employeeId, application.full_name, application.employment_type, application.position, departmentId, application.proposed_joining_date, application.photo_url || null, existingEmp.id);
+    UPDATE employees SET
+      employee_id = ?,
+      full_name = ?,
+      first_name = ?,
+      last_name = ?,
+      phone = ?,
+      discussed_salary = ?,
+      education = ?,
+      work_mode = ?,
+      employment_type = ?,
+      position = ?,
+      department_id = ?,
+      proposed_joining_date = ?,
+      photo_url = ?
+    WHERE id = ?
+  `).run(
+    employeeId,
+    application.full_name,
+    application.first_name,
+    application.last_name,
+    application.phone,
+    application.discussed_salary,
+    application.education,
+    application.work_mode,
+    application.employment_type,
+    application.position,
+    departmentId,
+    application.proposed_joining_date,
+    application.photo_url || null,
+    existingEmp.id
+  );
+      // .run(employeeId, application.full_name, application.employment_type, application.position, departmentId, application.proposed_joining_date, application.photo_url || null, existingEmp.id);
       employeeRowId = existingEmp.id;
     } else {
       const employeeResult = db.prepare(`
-        INSERT INTO employees(user_id, employee_id, full_name, employment_type, position, department_id, proposed_joining_date, photo_url)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(userRowId, employeeId, application.full_name, application.employment_type, application.position, departmentId, application.proposed_joining_date, application.photo_url || null);
+  INSERT INTO employees(
+    user_id,
+    employee_id,
+    full_name,
+    first_name,
+    last_name,
+    phone,
+    discussed_salary,
+    education,
+    work_mode,
+    employment_type,
+    position,
+    department_id,
+    proposed_joining_date,
+    photo_url
+  )
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`).run(
+  userRowId,
+  employeeId,
+  application.full_name,
+  application.first_name,
+  application.last_name,
+  application.phone,
+  application.discussed_salary,
+  application.education,
+  application.work_mode,
+  application.employment_type,
+  application.position,
+  departmentId,
+  application.proposed_joining_date,
+  application.photo_url || null
+);
       employeeRowId = Number(employeeResult.lastInsertRowid);
     }
+    
     
     // Salary structures and leave entitlements are not fabricated from an application form.
 
@@ -1360,7 +1422,7 @@ function approveApplication(user, applicationId) {
       emailQueued,
       ...(!emailQueued && activationUrl ? { activationUrl } : {}),
     };
-  });
+});
 }
 
 function rejectApplication(user, applicationId, reason) {
@@ -1962,6 +2024,60 @@ async function route(req, res, context, body, url) {
         rejectionReason: app.status === "rejected" ? app.rejectionReason : null,
       },
     };
+  }
+  if (path === "/api/me/profile") {
+    const user = requireUser(context);
+    const employee = getEmployeeForUser(user);
+    if (method === "GET") {
+      const profile = db.prepare(`
+        SELECT e.employee_id AS employeeId, e.full_name AS fullName,
+               COALESCE(e.first_name, '') AS firstName, COALESCE(e.last_name, '') AS lastName,
+               u.email AS email, e.position AS position, e.photo_url AS photoUrl,
+               COALESCE(NULLIF(p.phone, ''), e.phone, '') AS phone, COALESCE(e.discussed_salary, '') AS discussedSalary,
+               COALESCE(p.address, '') AS address, COALESCE(p.emergency_name, '') AS emergencyName,
+               COALESCE(p.emergency_relationship, '') AS emergencyRelationship,
+               COALESCE(p.emergency_phone, '') AS emergencyPhone,
+               e.employment_type AS employmentType, COALESCE(d.name, '') AS department,
+               e.proposed_joining_date AS proposedJoiningDate, COALESCE(e.work_mode, 'hybrid') AS workMode,
+               COALESCE(e.education, '') AS education, e.created_at AS createdAt,
+               p.updated_at AS updatedAt
+        FROM employees e JOIN users u ON u.id = e.user_id
+        LEFT JOIN departments d ON d.id = e.department_id
+        LEFT JOIN employee_self_profiles p ON p.employee_id = e.id
+        WHERE e.id = ?
+      `).get(employee.id);
+      return { status: 200, body: profile };
+    }
+    if (method === "POST") {
+      // Employee self-service is intentionally limited to mobile number and address.
+      // Reject attempts to submit other profile fields instead of silently accepting them.
+      const allowedProfileFields = new Set(["phone", "address"]);
+      const submittedFields = Object.keys(body ?? {});
+      const restrictedFields = submittedFields.filter((field) => !allowedProfileFields.has(field));
+      if (restrictedFields.length) fail(403, "Employees can update only their mobile number and address. Contact HR for other profile changes.");
+
+      const phone = typeof body.phone === "string" ? body.phone.trim().slice(0, 20) : "";
+      const address = typeof body.address === "string" ? body.address.trim().slice(0, 600) : "";
+      db.prepare(`INSERT INTO employee_self_profiles(employee_id, phone, address)
+        VALUES (?, ?, ?) ON CONFLICT(employee_id) DO UPDATE SET phone=excluded.phone, address=excluded.address,
+        updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')`)
+        .run(employee.id, phone, address);
+      audit(user.user_id, "employee.profile_updated", "employee", employee.id);
+      return { status: 200, body: { ok: true } };
+    }
+  }
+  if (method === "POST" && path === "/api/me/profile/photo") {
+    const user = requireUser(context);
+    const employee = getEmployeeForUser(user);
+    let photoUrl = null;
+    if (typeof body.photoUrl === "string" && body.photoUrl.trim()) {
+      try {
+        photoUrl = validateUploadedDataUrl(body.photoUrl, { allowPdf: false, maxBytes: 2 * 1024 * 1024, fieldLabel: "Profile photo" }).dataUrl;
+      } catch (error) { fail(400, error instanceof Error ? error.message : "Invalid profile photo."); }
+    }
+    db.prepare("UPDATE employees SET photo_url = ? WHERE id = ?").run(photoUrl, employee.id);
+    audit(user.user_id, "employee.profile_photo_updated", "employee", employee.id);
+    return { status: 200, body: { ok: true, photoUrl } };
   }
   if (method === "GET" && path === "/api/dashboard") {
     const user = requireUser(context);
