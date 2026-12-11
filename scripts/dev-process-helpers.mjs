@@ -306,21 +306,25 @@ export function analyzePortConflictOwners({ listeners, processes, repoRoot, apiP
     return /(?:^|[\s"'/])scripts\/start-demo\.mjs(?=$|[\s"'])|(?:^|[\s"'/])dev\.mjs(?=$|[\s"'])/.test(normalized);
   };
 
-  const isLegacyServerSignature = (proc, port) => {
+  const isServerListener = (proc, port) => {
     const normalized = normalizeForMatch(proc?.commandLine);
+    if (!normalized.includes("src/server.mjs")) return false;
     return (
-      port === Number(apiPort) &&
-      normalized.includes("src/server.mjs") &&
-      normalized.includes("--disable-warning=experimentalwarning")
+      matchesRepoPath(normalized) ||
+      (port === Number(apiPort) && normalized.includes("--disable-warning=experimentalwarning"))
     );
+  };
+
+  const isViteListener = (proc) => {
+    const normalized = normalizeForMatch(proc?.commandLine);
+    return normalized.includes("vite.js") && matchesRepoPath(normalized);
   };
 
   const evaluated = listeners.map((listener) => {
     const proc = processMap.get(listener.pid);
     const chain = walkAncestors(listener.pid);
-    const matchedRepoInChain = chain.some((entry) => matchesRepoPath(entry.commandLine));
     const coordinator = [...chain].reverse().find((entry) => isCoordinatorCommand(entry.commandLine)) || null;
-    const belongsToRepo = matchedRepoInChain || isLegacyServerSignature(proc, listener.port);
+    const belongsToRepo = isServerListener(proc, listener.port) || isViteListener(proc);
     const isOrphan = belongsToRepo && !coordinator;
     const watchParent = chain.find((entry) =>
       normalizeForMatch(entry.commandLine).includes("--watch") &&
