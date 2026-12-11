@@ -1,7 +1,20 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { CalendarClock, CheckCircle2, CircleAlert, ClipboardList, ListTodo, UserRound } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  CalendarClock,
+  CheckCircle2,
+  CircleAlert,
+  ClipboardList,
+  Download,
+  FileCode2,
+  FolderUp,
+  ListTodo,
+  Paperclip,
+  Upload,
+  UserRound,
+  X,
+} from "lucide-react";
 import type { NotifyFn, User } from "../../types";
-import { api, formatDate } from "../../services/api";
+import { api, formatDate, shortEmployeeId } from "../../services/api";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingState } from "../../components/ui/LoadingState";
@@ -9,12 +22,74 @@ import { PageHeader } from "../../components/ui/PageHeader";
 import { UserAvatar } from "../../components/ui/UserAvatar";
 
 type TeamTask = {
-  id: number; title: string; description: string; priority: "low" | "normal" | "high" | "urgent";
-  status: "assigned" | "in_progress" | "blocked" | "completed"; dueDate: string; teamId: number;
-  teamName: string; assigneeId: number; assigneeName: string; assigneeCode: string;
-  createdAt: string; updatedAt: string;
+  id: number;
+  title: string;
+  description: string;
+  priority: "low" | "normal" | "high" | "urgent";
+  status: "assigned" | "in_progress" | "blocked" | "completed";
+  dueDate: string;
+  teamId: number;
+  teamName: string;
+  assigneeId: number;
+  assigneeName: string;
+  assigneeCode: string;
+  assigneePhotoUrl?: string | null;
+  assigneeEmploymentType?: "employee" | "intern";
+  assigneePosition?: string | null;
+  submissionCount?: number;
+  createdAt: string;
+  updatedAt: string;
 };
-type TeamMember = { id: number; name: string; employeeId: string; position: string; active: number; role: string };
+
+type TeamMember = {
+  id: number;
+  name: string;
+  employeeId: string;
+  position: string;
+  employmentType?: "employee" | "intern";
+  active: number;
+  role: string;
+};
+
+type TaskSubmission = {
+  id: number;
+  fileName: string;
+  relativePath: string;
+  mimeType: string;
+  sizeBytes: number;
+  note: string;
+  createdAt: string;
+  submittedByName: string;
+};
+
+type StagedDeliverable = {
+  fileName: string;
+  relativePath: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataUrl: string;
+};
+
+const MAX_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_FILES_PER_BATCH = 25;
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error(`Could not read "${file.name}".`));
+    };
+    reader.onerror = () => reject(new Error(`Could not read "${file.name}".`));
+    reader.readAsDataURL(file);
+  });
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }) {
   const [tasks, setTasks] = useState<TeamTask[]>([]);
@@ -28,86 +103,515 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
   const [dueDate, setDueDate] = useState("");
   const [priority, setPriority] = useState<TeamTask["priority"]>("normal");
 
+  const [expandedTaskId, setExpandedTaskId] = useState<number | null>(null);
+  const [submissionsByTask, setSubmissionsByTask] = useState<Record<number, TaskSubmission[]>>({});
+  const [stagedFiles, setStagedFiles] = useState<Record<number, StagedDeliverable[]>>({});
+  const [submissionNote, setSubmissionNote] = useState<Record<number, string>>({});
+  const [uploadingTaskId, setUploadingTaskId] = useState<number | null>(null);
+
+  const fileInputsRef = useRef<Record<number, HTMLInputElement | null>>({});
+  const folderInputsRef = useRef<Record<number, HTMLInputElement | null>>({});
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const [taskRows, policy, people] = await Promise.all([
-        api<TeamTask[]>("/api/tasks"), api<{ today: string }>("/api/policy"),
+        api<TeamTask[]>("/api/tasks"),
+        api<{ today: string }>("/api/policy"),
         user.role === "team_lead" ? api<TeamMember[]>("/api/employees") : Promise.resolve([] as TeamMember[]),
       ]);
-      setTasks(taskRows); setToday(policy.today);
+      setTasks(taskRows);
+      setToday(policy.today);
       setDueDate((current) => current || policy.today);
       setMembers(people.filter((person) => person.active && person.role === "employee"));
       const firstMember = people.find((person) => person.role === "employee" && person.active);
       if (firstMember) setAssigneeId((current) => current || String(firstMember.id));
-    } catch (error) { notify(error instanceof Error ? error.message : "Team work could not be loaded.", "error"); }
-    finally { setLoading(false); }
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Team work could not be loaded.", "error");
+    } finally {
+      setLoading(false);
+    }
   }, [notify, user.role]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const loadSubmissions = useCallback(async (taskId: number) => {
+    try {
+      const rows = await api<TaskSubmission[]>(`/api/tasks/${taskId}/submissions`);
+      setSubmissionsByTask((prev) => ({ ...prev, [taskId]: rows }));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not load submitted deliverables.", "error");
+    }
+  }, [notify]);
+
+  function toggleDeliverables(taskId: number) {
+    if (expandedTaskId === taskId) {
+      setExpandedTaskId(null);
+      return;
+    }
+    setExpandedTaskId(taskId);
+    void loadSubmissions(taskId);
+  }
+
+  async function handleSelectFiles(taskId: number, event: ChangeEvent<HTMLInputElement>) {
+    const fileList = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (!fileList.length) return;
+
+    const current = stagedFiles[taskId] ?? [];
+    if (current.length + fileList.length > MAX_FILES_PER_BATCH) {
+      notify(`You can upload up to ${MAX_FILES_PER_BATCH} files at once.`, "error");
+      return;
+    }
+
+    const prepared: StagedDeliverable[] = [];
+    for (const file of fileList) {
+      if (file.size === 0) continue;
+      if (file.size > MAX_FILE_BYTES) {
+        notify(`"${file.name}" exceeds the 4 MB per-file limit.`, "error");
+        return;
+      }
+      const dataUrl = await readFileAsDataUrl(file);
+      const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+      prepared.push({
+        fileName: file.name,
+        relativePath: rel,
+        mimeType: file.type || "application/octet-stream",
+        sizeBytes: file.size,
+        dataUrl,
+      });
+    }
+
+    if (!prepared.length) {
+      notify("No non-empty files were found in the selection.", "error");
+      return;
+    }
+    setStagedFiles((prev) => ({ ...prev, [taskId]: [...current, ...prepared] }));
+  }
+
+  async function submitDeliverables(taskId: number) {
+    const files = stagedFiles[taskId] ?? [];
+    if (!files.length) return;
+    setUploadingTaskId(taskId);
+    try {
+      await api(`/api/tasks/${taskId}/submissions`, {
+        method: "POST",
+        body: JSON.stringify({
+          note: submissionNote[taskId] ?? "",
+          files,
+        }),
+      });
+      notify(`Uploaded ${files.length} deliverable file(s).`);
+      setStagedFiles((prev) => ({ ...prev, [taskId]: [] }));
+      setSubmissionNote((prev) => ({ ...prev, [taskId]: "" }));
+      await Promise.all([loadSubmissions(taskId), load()]);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not upload deliverables.", "error");
+    } finally {
+      setUploadingTaskId(null);
+    }
+  }
+
+  async function downloadDeliverable(taskId: number, subId: number) {
+    try {
+      const payload = await api<{ fileName: string; mimeType: string; dataUrl: string }>(
+        `/api/tasks/${taskId}/submissions/${subId}/download`,
+      );
+      const link = document.createElement("a");
+      link.href = payload.dataUrl;
+      link.download = payload.fileName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not download file.", "error");
+    }
+  }
 
   async function createTask(event: FormEvent) {
-    event.preventDefault(); setSaving(true);
+    event.preventDefault();
+    setSaving(true);
     try {
-      await api("/api/tasks", { method: "POST", body: JSON.stringify({ title, description, assigneeId: Number(assigneeId), dueDate, priority }) });
-      setTitle(""); setDescription(""); notify("Task assigned. The team member has been notified."); await load();
-    } catch (error) { notify(error instanceof Error ? error.message : "Task could not be assigned.", "error"); }
-    finally { setSaving(false); }
+      await api("/api/tasks", {
+        method: "POST",
+        body: JSON.stringify({ title, description, assigneeId: Number(assigneeId), dueDate, priority }),
+      });
+      setTitle("");
+      setDescription("");
+      notify("Task assigned. The team member has been notified.");
+      await load();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Task could not be assigned.", "error");
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function updateStatus(task: TeamTask, status: TeamTask["status"]) {
     setSaving(true);
-    try { await api(`/api/tasks/${task.id}/status`, { method: "POST", body: JSON.stringify({ status }) }); notify("Task progress updated."); await load(); }
-    catch (error) { notify(error instanceof Error ? error.message : "Task status could not be updated.", "error"); }
-    finally { setSaving(false); }
+    try {
+      await api(`/api/tasks/${task.id}/status`, { method: "POST", body: JSON.stringify({ status }) });
+      notify("Task progress updated.");
+      await load();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Task status could not be updated.", "error");
+    } finally {
+      setSaving(false);
+    }
   }
 
   const openCount = tasks.filter((task) => task.status !== "completed").length;
   const blockedCount = tasks.filter((task) => task.status === "blocked").length;
   const overdueCount = tasks.filter((task) => task.status !== "completed" && task.dueDate < today).length;
   const canAssign = user.role === "team_lead";
+  const isIntern = user.employmentType === "intern";
 
-  if (loading) return <div className="page-content"><LoadingState /></div>;
-  return <div className="page-content team-work-page">
-    <PageHeader title={canAssign ? "Team Work" : user.role === "ceo" ? "Company Work" : "My Work"}
-      subtitle={canAssign ? "Assign clear, owned tasks to active members of your team and follow their progress." : user.role === "ceo" ? "Monitor assigned work across teams. Team Leads create and assign team tasks." : "Review your assigned work, due dates, and update progress."} />
-    <div className="team-work-stats"><article><ListTodo size={18}/><strong>{openCount}</strong><span>Open tasks</span></article><article><CircleAlert size={18}/><strong>{blockedCount}</strong><span>Blocked</span></article><article><CalendarClock size={18}/><strong>{overdueCount}</strong><span>Past due</span></article></div>
+  if (loading) {
+    return (
+      <div className="page-content">
+        <LoadingState />
+      </div>
+    );
+  }
 
-    {canAssign && <section className="team-task-compose panel">
-      <div className="panel-heading"><div><h2>Assign a task</h2><p>Each task has one accountable owner, a clear brief, priority, and due date.</p></div><ClipboardList size={19}/></div>
-      {!members.length ? <p className="team-task-empty">No active employee members are assigned to your team yet. Ask the CEO to assign your team and members in People Directory.</p> :
-      <form onSubmit={createTask} className="team-task-form">
-        <label className="team-task-title">Task title<input required minLength={3} maxLength={140} value={title} onChange={(e)=>setTitle(e.target.value)} placeholder="What needs to be done?"/></label>
-        <label>Owner<select required value={assigneeId} onChange={(e)=>setAssigneeId(e.target.value)}><option value="">Choose a team member</option>{members.map((member)=><option key={member.id} value={member.id}>{member.name} · {member.position}</option>)}</select></label>
-        <label>Due date<input required type="date" min={today} value={dueDate} onChange={(e)=>setDueDate(e.target.value)}/></label>
-        <label>Priority<select value={priority} onChange={(e)=>setPriority(e.target.value as TeamTask["priority"])}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
-        <label className="team-task-description">Description<textarea required minLength={1} maxLength={2000} rows={3} value={description} onChange={(e)=>setDescription(e.target.value)} placeholder="Add context, expectations, or what ‘done’ looks like."/></label>
-        <Button type="submit" disabled={saving || !assigneeId}><UserRound size={16}/> Assign task</Button>
-      </form>}
-    </section>}
+  return (
+    <div className="page-content team-work-page">
+      <PageHeader
+        title={canAssign ? "Team Work" : user.role === "ceo" ? "Company Work" : "My Work"}
+        subtitle={
+          canAssign
+            ? "Assign tasks to your employees and interns, review progress, and download submitted assignment files."
+            : user.role === "ceo"
+            ? "Monitor assigned work and intern deliverables across teams."
+            : isIntern
+            ? "Review your assigned tasks, update progress, and upload assignment files or project folders."
+            : "Review your assigned work, due dates, and submit deliverables."
+        }
+      />
 
-    <section className="team-task-list panel">
-      <div className="panel-heading"><div><h2>{canAssign ? "Team task board" : user.role === "ceo" ? "All team tasks" : "Assigned to me"}</h2><p>{tasks.length} {tasks.length === 1 ? "task" : "tasks"} visible in your role</p></div><CheckCircle2 size={19}/></div>
-      {tasks.length ? <div className="team-task-cards">{tasks.map((task)=><article className={`team-task-card task-${task.status}`} key={task.id}>
-        <div className="team-task-card-top"><div><span className={`task-priority priority-${task.priority}`}>{task.priority}</span><span className="team-task-team">{task.teamName}</span></div><span className={`task-status status-${task.status}`}>{task.status.replace("_"," ")}</span></div>
-        <h3>{task.title}</h3><p>{task.description}</p>
-        <div className="team-task-meta">
-          <span className="inline-avatar-meta">
-            {user.role === "employee" ? (
-              <>
-                <UserRound size={14} /> Assigned by Team Lead
-              </>
-            ) : (
-              <>
-                <UserAvatar user={{ name: task.assigneeName }} className="tiny-avatar" />
-                {task.assigneeName}
-              </>
-            )}
-          </span>
-          <span><CalendarClock size={14}/>Due {formatDate(task.dueDate)}{task.status !== "completed" && task.dueDate < today ? " · overdue" : ""}</span>
+      <div className="team-work-stats">
+        <article>
+          <ListTodo size={18} />
+          <strong>{openCount}</strong>
+          <span>Open tasks</span>
+        </article>
+        <article>
+          <CircleAlert size={18} />
+          <strong>{blockedCount}</strong>
+          <span>Blocked</span>
+        </article>
+        <article>
+          <CalendarClock size={18} />
+          <strong>{overdueCount}</strong>
+          <span>Past due</span>
+        </article>
+      </div>
+
+      {canAssign && (
+        <section className="team-task-compose panel">
+          <div className="panel-heading">
+            <div>
+              <h2>Assign work to your team</h2>
+              <p>Each task has one accountable owner, priority, due date, and supports deliverable file uploads.</p>
+            </div>
+            <ClipboardList size={19} />
+          </div>
+          {!members.length ? (
+            <p className="team-task-empty">
+              No active employee or intern members are assigned to your team yet. Ask the CEO to assign your team and members in People Directory.
+            </p>
+          ) : (
+            <form onSubmit={createTask} className="team-task-form">
+              <label className="team-task-title">
+                Task title
+                <input
+                  required
+                  minLength={3}
+                  maxLength={140}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="What needs to be done?"
+                />
+              </label>
+              <label>
+                Assign to
+                <select required value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
+                  <option value="">Choose a team member</option>
+                  {members.map((member) => (
+                    <option key={member.id} value={member.id}>
+                      {member.name} · {member.position} ({member.employmentType === "intern" ? "Intern" : "Employee"})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Due date
+                <input required type="date" min={today} value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+              </label>
+              <label>
+                Priority
+                <select value={priority} onChange={(e) => setPriority(e.target.value as TeamTask["priority"])}>
+                  <option value="low">Low</option>
+                  <option value="normal">Normal</option>
+                  <option value="high">High</option>
+                  <option value="urgent">Urgent</option>
+                </select>
+              </label>
+              <label className="team-task-description">
+                Description
+                <textarea
+                  required
+                  minLength={1}
+                  maxLength={2000}
+                  rows={3}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Add context, expectations, or what ‘done’ looks like."
+                />
+              </label>
+              <Button type="submit" disabled={saving || !assigneeId}>
+                <UserRound size={16} /> Assign work
+              </Button>
+            </form>
+          )}
+        </section>
+      )}
+
+      <section className="team-task-list panel">
+        <div className="panel-heading">
+          <div>
+            <h2>{canAssign ? "Team task board" : user.role === "ceo" ? "All team tasks" : "Assigned to me"}</h2>
+            <p>{tasks.length} {tasks.length === 1 ? "task" : "tasks"} visible in your role</p>
+          </div>
+          <CheckCircle2 size={19} />
         </div>
-        {task.status !== "completed" && user.role !== "ceo" && (user.role === "team_lead" || task.assigneeCode === user.employeeId) && <label className="task-status-control">Progress<select disabled={saving} value={task.status} onChange={(e)=>void updateStatus(task,e.target.value as TeamTask["status"])}><option value="assigned">Assigned</option><option value="in_progress">In progress</option><option value="blocked">Blocked</option><option value="completed">Completed</option></select></label>}
-      </article>)}</div> : <EmptyState title={canAssign ? "No team tasks yet" : "No assigned work"} detail={canAssign ? "Create the first task above to give a teammate clear ownership and a due date." : user.role === "ceo" ? "Team leads can create and assign tasks to their active team members." : "Tasks assigned to you will appear here."} icon={<ClipboardList size={22}/>} />}
-    </section>
-  </div>;
+        {tasks.length ? (
+          <div className="team-task-cards">
+            {tasks.map((task) => {
+              const isAssignee = user.role === "employee" && task.assigneeCode === user.employeeId;
+              const isExpanded = expandedTaskId === task.id;
+              const taskSubmissions = submissionsByTask[task.id] ?? [];
+              const taskStaged = stagedFiles[task.id] ?? [];
+              const shortCode = shortEmployeeId(task.assigneeCode);
+
+              return (
+                <article className={`team-task-card task-${task.status}`} key={task.id}>
+                  <div className="team-task-card-top">
+                    <div>
+                      <span className={`task-priority priority-${task.priority}`}>{task.priority}</span>
+                      <span className="team-task-team">{task.teamName}</span>
+                      {task.assigneeEmploymentType === "intern" && (
+                        <span className="task-intern-badge">Intern</span>
+                      )}
+                    </div>
+                    <span className={`task-status status-${task.status}`}>{task.status.replace("_", " ")}</span>
+                  </div>
+                  <h3>{task.title}</h3>
+                  <p>{task.description}</p>
+                  <div className="team-task-meta">
+                    <span className="inline-avatar-meta">
+                      {user.role === "employee" ? (
+                        <>
+                          <UserRound size={14} /> Assigned by Team Lead
+                        </>
+                      ) : (
+                        <>
+                          <UserAvatar
+                            user={{ name: task.assigneeName, photoUrl: task.assigneePhotoUrl }}
+                            className="tiny-avatar"
+                          />
+                          <span>
+                            {task.assigneeName}
+                            {shortCode ? ` ${shortCode}` : ""}
+                            {task.assigneePosition ? ` · ${task.assigneePosition}` : ""}
+                          </span>
+                        </>
+                      )}
+                    </span>
+                    <span>
+                      <CalendarClock size={14} />
+                      Due {formatDate(task.dueDate)}
+                      {task.status !== "completed" && task.dueDate < today ? " · overdue" : ""}
+                    </span>
+                  </div>
+
+                  <div className="task-card-actions-row">
+                    {task.status !== "completed" &&
+                      user.role !== "ceo" &&
+                      (user.role === "team_lead" || isAssignee) && (
+                        <label className="task-status-control">
+                          Progress
+                          <select
+                            disabled={saving}
+                            value={task.status}
+                            onChange={(e) => void updateStatus(task, e.target.value as TeamTask["status"])}
+                          >
+                            <option value="assigned">Assigned</option>
+                            <option value="in_progress">In progress</option>
+                            <option value="blocked">Blocked</option>
+                            <option value="completed">Completed</option>
+                          </select>
+                        </label>
+                      )}
+
+                    <button
+                      type="button"
+                      className={`task-deliverables-toggle ${isExpanded ? "is-open" : ""}`}
+                      onClick={() => toggleDeliverables(task.id)}
+                    >
+                      <Paperclip size={14} />
+                      {isAssignee && isIntern ? "Upload / Deliverables" : "Work deliverables"} ({task.submissionCount ?? 0})
+                    </button>
+                  </div>
+
+                  {isExpanded && (
+                    <div className="task-deliverables-drawer">
+                      {isAssignee && (
+                        <div className="task-upload-box">
+                          <div className="task-upload-head">
+                            <strong>
+                              {isIntern
+                                ? "Submit intern assignment files or folder"
+                                : "Attach work deliverables"}
+                            </strong>
+                            <span>Up to 25 files · max 4 MB per file</span>
+                          </div>
+                          <div className="task-upload-buttons">
+                            <input
+                              ref={(el) => {
+                                fileInputsRef.current[task.id] = el;
+                              }}
+                              type="file"
+                              multiple
+                              hidden
+                              onChange={(e) => void handleSelectFiles(task.id, e)}
+                            />
+                            <input
+                              ref={(el) => {
+                                folderInputsRef.current[task.id] = el;
+                              }}
+                              type="file"
+                              multiple
+                              hidden
+                              {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
+                              onChange={(e) => void handleSelectFiles(task.id, e)}
+                            />
+                            <button
+                              type="button"
+                              className="task-upload-pick-btn"
+                              onClick={() => fileInputsRef.current[task.id]?.click()}
+                            >
+                              <Upload size={14} /> Upload file(s)
+                            </button>
+                            <button
+                              type="button"
+                              className="task-upload-pick-btn"
+                              onClick={() => folderInputsRef.current[task.id]?.click()}
+                            >
+                              <FolderUp size={14} /> Upload folder
+                            </button>
+                          </div>
+
+                          {taskStaged.length > 0 && (
+                            <div className="task-staged-wrap">
+                              <ul className="task-staged-list">
+                                {taskStaged.map((item, idx) => (
+                                  <li key={`${item.relativePath}-${idx}`}>
+                                    <span>
+                                      <FileCode2 size={13} /> {item.relativePath}
+                                    </span>
+                                    <div className="task-staged-right">
+                                      <small>{formatFileSize(item.sizeBytes)}</small>
+                                      <button
+                                        type="button"
+                                        aria-label={`Remove ${item.fileName}`}
+                                        onClick={() =>
+                                          setStagedFiles((prev) => ({
+                                            ...prev,
+                                            [task.id]: (prev[task.id] ?? []).filter((_, i) => i !== idx),
+                                          }))
+                                        }
+                                      >
+                                        <X size={13} />
+                                      </button>
+                                    </div>
+                                  </li>
+                                ))}
+                              </ul>
+                              <div className="task-submit-row">
+                                <input
+                                  type="text"
+                                  maxLength={500}
+                                  placeholder="Optional note for your Team Lead..."
+                                  value={submissionNote[task.id] ?? ""}
+                                  onChange={(e) =>
+                                    setSubmissionNote((prev) => ({ ...prev, [task.id]: e.target.value }))
+                                  }
+                                />
+                                <Button
+                                  type="button"
+                                  disabled={uploadingTaskId === task.id}
+                                  onClick={() => void submitDeliverables(task.id)}
+                                >
+                                  {uploadingTaskId === task.id ? "Uploading…" : `Submit ${taskStaged.length} file(s)`}
+                                </Button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {taskSubmissions.length > 0 ? (
+                        <div className="task-submitted-list">
+                          <strong>Submitted files</strong>
+                          <ul>
+                            {taskSubmissions.map((sub) => (
+                              <li key={sub.id}>
+                                <div className="task-submitted-info">
+                                  <span className="task-submitted-path">
+                                    <FileCode2 size={14} /> {sub.relativePath}
+                                  </span>
+                                  <small>
+                                    {formatFileSize(sub.sizeBytes)} · {formatDate(sub.createdAt)}
+                                    {sub.note ? ` · "${sub.note}"` : ""}
+                                  </small>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="task-download-btn"
+                                  onClick={() => void downloadDeliverable(task.id, sub.id)}
+                                >
+                                  <Download size={13} /> Download
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : (
+                        <p className="task-deliverables-empty">No files or folders uploaded for this assignment yet.</p>
+                      )}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          <EmptyState
+            title={canAssign ? "No team tasks yet" : "No assigned work"}
+            detail={
+              canAssign
+                ? "Create the first task above to give a teammate clear ownership and a due date."
+                : user.role === "ceo"
+                ? "Team leads can create and assign tasks to their active team members."
+                : "Tasks assigned to you will appear here."
+            }
+            icon={<ClipboardList size={22} />}
+          />
+        )}
+      </section>
+    </div>
+  );
 }

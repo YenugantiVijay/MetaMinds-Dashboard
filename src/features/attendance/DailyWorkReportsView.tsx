@@ -8,7 +8,7 @@ import {
   X,
 } from "lucide-react";
 import type { AutoWorkReport, DailyWorkReport, NotifyFn, User } from "../../types";
-import { api, durationLabel, formatDate, formatTime } from "../../services/api";
+import { api, durationLabel, formatDate, formatTime, shortEmployeeId } from "../../services/api";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingState } from "../../components/ui/LoadingState";
 import { UserAvatar } from "../../components/ui/UserAvatar";
@@ -81,10 +81,12 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
                   <tr key={entry.attendanceRecordId}>
                     <td>
                       <div className="employee-cell-with-avatar">
-                        <UserAvatar user={{ name: entry.employeeName || "Employee" }} className="table-avatar" />
+                        <UserAvatar user={{ name: entry.employeeName || "Employee", photoUrl: entry.photoUrl }} className="table-avatar" />
                         <div>
-                          <strong>{entry.employeeName}</strong>
-                          <small className="table-sub">{entry.employeeCode}</small>
+                          <strong className="emp-name-with-id">
+                            <span>{entry.employeeName}</span>
+                            {entry.employeeCode && <span className="emp-short-id">{shortEmployeeId(entry.employeeCode)}</span>}
+                          </strong>
                         </div>
                       </div>
                     </td>
@@ -155,10 +157,13 @@ export function DailyWorkReportsView({ user, notify, timezone = "Asia/Kolkata" }
                   {user.role !== "employee" && (
                     <td>
                       <div className="employee-cell-with-avatar">
-                        <UserAvatar user={{ name: report.employeeName || "Employee" }} className="table-avatar" />
+                        <UserAvatar user={{ name: report.employeeName || "Employee", photoUrl: report.photoUrl }} className="table-avatar" />
                         <div className="report-emp-cell">
-                          <strong>{report.employeeName || "Employee"}</strong>
-                          <small className="table-sub">{report.companyEmployeeId || "—"}</small>
+                          <strong className="emp-name-with-id">
+                            <span>{report.employeeName || "Employee"}</span>
+                            {report.companyEmployeeId && <span className="emp-short-id">{shortEmployeeId(report.companyEmployeeId)}</span>}
+                          </strong>
+                          <small className="table-sub">{report.department || "Team member"}</small>
                         </div>
                       </div>
                     </td>

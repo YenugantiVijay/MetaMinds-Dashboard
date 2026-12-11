@@ -1,25 +1,32 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
   CalendarDays,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   CircleHelp,
   Clock3,
   FileText,
-  Filter,
+  HeartPulse,
   LayoutGrid,
+  LogOut,
   Palmtree,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Table2,
 } from "lucide-react";
 import type { Attendance, Leave, NotifyFn, User } from "../../types";
-import { api, durationLabel, formatDate, formatTime } from "../../services/api";
+import { api, durationLabel, formatDate, formatTime, shortEmployeeId } from "../../services/api";
+import { CustomMonthPicker } from "../../components/ui/CustomMonthPicker";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingState } from "../../components/ui/LoadingState";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { StatusPill } from "../../components/ui/StatusPill";
 import { UserAvatar } from "../../components/ui/UserAvatar";
+import { classifyIndianCalendarDay } from "../../utils/indianCalendar";
 import { StatCard } from "../dashboard/StatCard";
+import { EmployeeAttendanceDetail } from "../employees/EmployeeAttendanceDetail";
 import { DailyWorkReportsView } from "./DailyWorkReportsView";
 
 export interface AttendancePageProps {
@@ -36,15 +43,18 @@ type DirectoryEmployee = {
   photoUrl?: string | null;
 };
 
+type HolidayRow = {
+  id: number;
+  holidayDate: string;
+  name: string;
+  kind?: string;
+};
+
 type TimelineFilter = "all" | "complete" | "in_progress" | "partial" | "leave" | "exception";
 
-function isSecondSaturday(date: Date): boolean {
-  if (date.getDay() !== 6) return false;
-  const day = date.getDate();
-  return day >= 8 && day <= 14;
-}
+const VISIBLE_DAYS = 16;
 
-function getMonthDays(monthStr: string) {
+function getMonthDays(monthStr: string, holidayMap: Map<string, string>) {
   const [yStr, mStr] = monthStr.split("-");
   const year = Number(yStr);
   const monthIndex = Number(mStr) - 1;
@@ -52,20 +62,44 @@ function getMonthDays(monthStr: string) {
     return [];
   }
   const totalDays = new Date(year, monthIndex + 1, 0).getDate();
-  const days: Array<{
-    date: string;
-    dayNum: number;
-    weekday: string;
-    isOff: boolean;
-  }> = [];
-  for (let d = 1; d <= totalDays; d += 1) {
-    const dt = new Date(year, monthIndex, d);
+  return Array.from({ length: totalDays }, (_, idx) => {
+    const d = idx + 1;
     const iso = `${year}-${String(monthIndex + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-    const weekday = dt.toLocaleDateString("en-US", { weekday: "short" });
-    const isOff = dt.getDay() === 0 || isSecondSaturday(dt);
-    days.push({ date: iso, dayNum: d, weekday, isOff });
+    return { date: iso, ...classifyIndianCalendarDay(iso, holidayMap) };
+  });
+}
+
+function formatLeaveLabel(leaveType?: string): string {
+  if (!leaveType) return "Paid Leave";
+  const lower = leaveType.toLowerCase();
+  if (lower.includes("annual")) return "Vacation";
+  if (lower.includes("casual")) return "Paid Leave";
+  if (lower.includes("sick")) return "Sick Leave";
+  if (lower.includes("unpaid")) return "Unpaid Leave";
+  return leaveType
+    .split(" ")
+    .map((word) => (word ? word[0].toUpperCase() + word.slice(1) : ""))
+    .join(" ");
+}
+
+function leaveTone(leave: Leave): { cls: string; kind: "sick" | "vacation" | "paid" } {
+  const type = (leave.leaveType || "").toLowerCase();
+  if (leave.status === "pending") {
+    return { cls: "pa-bar-pending", kind: type.includes("sick") ? "sick" : "paid" };
   }
-  return days;
+  if (type.includes("sick")) return { cls: "pa-bar-pending", kind: "sick" };
+  if (type.includes("annual") || type.includes("vacation")) return { cls: "pa-bar-green", kind: "vacation" };
+  return { cls: "pa-bar-purple", kind: "paid" };
+}
+
+function formatShortWindowDate(iso?: string): string {
+  if (!iso) return "";
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(y, m - 1, d)));
 }
 
 export function AttendancePage({ user, notify }: AttendancePageProps) {
@@ -74,13 +108,16 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
   const [rows, setRows] = useState<Attendance[]>([]);
   const [employees, setEmployees] = useState<DirectoryEmployee[]>([]);
   const [leaves, setLeaves] = useState<Leave[]>([]);
+  const [holidays, setHolidays] = useState<HolidayRow[]>([]);
   const [month, setMonth] = useState("");
   const [todayDate, setTodayDate] = useState("");
+  const [startOffset, setStartOffset] = useState<number | null>(null);
   const [expectedMinutes, setExpectedMinutes] = useState<number | null>(null);
   const [timezone, setTimezone] = useState("Asia/Kolkata");
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<TimelineFilter>("all");
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -92,17 +129,19 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
       if (!month) setMonth(selectedMonth);
       setTodayDate(policy.today);
 
-      const [records, empList, leaveList] = await Promise.all([
+      const [records, empList, leaveList, holidayList] = await Promise.all([
         api<Attendance[]>(`/api/attendance?month=${selectedMonth}`),
         user.role !== "employee"
           ? api<DirectoryEmployee[]>("/api/employees").catch(() => [])
           : Promise.resolve([]),
         api<Leave[]>("/api/leave").catch(() => []),
+        api<HolidayRow[]>("/api/company-holidays").catch(() => []),
       ]);
 
       setRows(records);
       setEmployees(empList);
       setLeaves(leaveList);
+      setHolidays(holidayList);
       setExpectedMinutes(policy.expectedWorkingMinutes);
       setTimezone(policy.timezone);
     } catch (error) {
@@ -116,15 +155,53 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
     void load();
   }, [load]);
 
+  const holidayMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const h of holidays) map.set(h.holidayDate, h.name);
+    return map;
+  }, [holidays]);
+
   const totalMinutes = rows.reduce((sum, row) => sum + (row.workedMinutes ?? 0), 0);
   const expectedLabel = expectedMinutes ? `${(expectedMinutes / 60).toLocaleString("en-IN")}h` : "Not configured";
-  const monthDays = useMemo(() => getMonthDays(month), [month]);
+  const monthDays = useMemo(() => getMonthDays(month, holidayMap), [holidayMap, month]);
+
+  const maxStartOffset = Math.max(0, monthDays.length - VISIBLE_DAYS);
+
+  const effectiveStart = useMemo(() => {
+    if (startOffset !== null) {
+      return Math.max(0, Math.min(maxStartOffset, startOffset));
+    }
+    const todayIdx = monthDays.findIndex((d) => d.date === todayDate);
+    if (todayIdx !== -1) {
+      return Math.max(0, Math.min(maxStartOffset, todayIdx - Math.floor(VISIBLE_DAYS / 2)));
+    }
+    return 0;
+  }, [maxStartOffset, monthDays, startOffset, todayDate]);
+
+  const visibleDays = useMemo(
+    () => monthDays.slice(effectiveStart, effectiveStart + VISIBLE_DAYS),
+    [effectiveStart, monthDays],
+  );
+
+  const windowStartDate = visibleDays[0]?.date ?? "";
+  const windowEndDate = visibleDays[visibleDays.length - 1]?.date ?? "";
+  const todayIdx = visibleDays.findIndex((d) => d.date === todayDate);
+
+  function handleMonthChange(nextMonth: string) {
+    setStartOffset(null);
+    setMonth(nextMonth);
+  }
+
+  function stepDay(delta: number) {
+    setStartOffset(Math.max(0, Math.min(maxStartOffset, effectiveStart + delta)));
+  }
 
   const boardPeople = useMemo(() => {
     const map = new Map<
       string,
       {
         key: string;
+        employeeRowId?: number;
         name: string;
         employeeId: string;
         subtitle: string;
@@ -150,6 +227,7 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
         const key = emp.employeeId || String(emp.id);
         map.set(key, {
           key,
+          employeeRowId: emp.id,
           name: emp.name,
           employeeId: emp.employeeId,
           subtitle: emp.position || emp.department || emp.employeeId,
@@ -165,15 +243,17 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
       if (!map.has(key)) {
         map.set(key, {
           key,
+          employeeRowId: row.employeeRowId,
           name: row.name || user.name,
           employeeId: row.employeeId || user.employeeId || "",
-          subtitle: row.employeeId || "Employee",
+          subtitle: row.position || row.email || row.employeeId || "Employee",
           photoUrl: row.photoUrl,
           attendanceByDate: new Map(),
           leaves: [],
         });
       }
       const person = map.get(key)!;
+      if (!person.employeeRowId && row.employeeRowId) person.employeeRowId = row.employeeRowId;
       if (!person.photoUrl && row.photoUrl) person.photoUrl = row.photoUrl;
       person.attendanceByDate.set(row.date, row);
     }
@@ -228,10 +308,7 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
         subtitle="Server-recorded work hours, daily work reports, and attendance exceptions."
         action={
           activeTab === "attendance" ? (
-            <label className="date-chip month-picker">
-              <CalendarDays size={15} />
-              <input type="month" value={month} onChange={(event) => setMonth(event.target.value)} />
-            </label>
+            <CustomMonthPicker value={month} onChange={handleMonthChange} />
           ) : undefined
         }
       />
@@ -279,19 +356,47 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
             <StatCard
               label="Expected hours"
               value={expectedLabel}
-              detail={expectedMinutes ? "Configured paid hours per day" : "Confirm paid hours and breaks"}
+              detail={expectedMinutes ? "10:00 AM – 6:00 PM shift" : "Confirm paid hours and breaks"}
               icon={<CircleHelp size={20} />}
               tone="tone-amber"
             />
           </div>
 
-          <section className="panel attendance-calendar-panel">
-            <div className="att-board-toolbar">
+          <section className="panel pa-board-panel">
+            <div className="pa-board-header">
               <div className="att-board-heading">
                 <h2>Attendance &amp; Planned Absences</h2>
                 <span className="att-count-badge">{boardPeople.length} {boardPeople.length === 1 ? "person" : "people"}</span>
               </div>
-              <div className="att-board-controls">
+              <div className="pa-board-actions">
+                {viewMode === "board" && visibleDays.length > 0 && (
+                  <div className="pa-date-chip" title="Step day by day">
+                    <button
+                      type="button"
+                      className="pa-date-arrow"
+                      disabled={effectiveStart <= 0}
+                      onClick={() => stepDay(-1)}
+                      aria-label="Previous day"
+                      title="Previous day"
+                    >
+                      <ChevronLeft size={14} />
+                    </button>
+                    <span className="att-range-label">
+                      <CalendarDays size={14} />
+                      {formatShortWindowDate(windowStartDate)} – {formatShortWindowDate(windowEndDate)}
+                    </span>
+                    <button
+                      type="button"
+                      className="pa-date-arrow"
+                      disabled={effectiveStart >= maxStartOffset}
+                      onClick={() => stepDay(1)}
+                      aria-label="Next day"
+                      title="Next day"
+                    >
+                      <ChevronRight size={14} />
+                    </button>
+                  </div>
+                )}
                 <label className="att-search-pill">
                   <Search size={14} />
                   <input
@@ -301,8 +406,8 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
                     onChange={(event) => setSearchQuery(event.target.value)}
                   />
                 </label>
-                <label className="att-filter-pill">
-                  <Filter size={14} />
+                <label className="pa-pill-control">
+                  <SlidersHorizontal size={14} />
                   <select
                     aria-label="Filter attendance status"
                     value={statusFilter}
@@ -318,7 +423,7 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
                 </label>
                 <button
                   type="button"
-                  className="att-view-btn"
+                  className="pa-pill-btn"
                   onClick={() => setViewMode((prev) => (prev === "board" ? "table" : "board"))}
                 >
                   {viewMode === "board" ? (
@@ -334,32 +439,36 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
               </div>
             </div>
 
-            <div className="legend-row" style={{ marginBottom: "14px" }}>
-              <span><i className="legend-dot dot-green" />Complete</span>
+            <div className="legend-row" style={{ marginBottom: "16px" }}>
+              <span><i className="legend-dot dot-green" />Complete / Vacation</span>
               <span><i className="legend-dot dot-blue" />In progress / Partial</span>
-              <span><i className="legend-dot dot-purple" />Approved leave</span>
+              <span><i className="legend-dot dot-purple" />Paid / Casual leave</span>
               <span><i className="legend-dot dot-amber" />Pending / Exception</span>
-              <span><i className="legend-dot dot-gray" />Holiday / weekly off</span>
+              <span><i className="legend-dot dot-gray" />Sunday, 2nd Sat &amp; Public holiday</span>
             </div>
 
             {loading ? (
               <LoadingState />
             ) : viewMode === "board" ? (
-              boardPeople.length && monthDays.length ? (
-                <div className="att-timeline-scroll">
+              boardPeople.length && visibleDays.length ? (
+                <div className="att-pa-vertical-scroll">
                   <div
-                    className="att-timeline-grid"
+                    className="pa-grid att-pa-grid"
                     style={{
-                      gridTemplateColumns: `220px repeat(${monthDays.length}, minmax(74px, 1fr))`,
+                      gridTemplateColumns: `205px repeat(${visibleDays.length}, minmax(0, 1fr))`,
                     }}
                   >
-                    <div className="att-timeline-corner">Employees</div>
-                    {monthDays.map((day) => {
+                    <div className="pa-header-corner att-pa-sticky-head" style={{ gridColumn: 1, gridRow: 1 }}>
+                      Employees
+                    </div>
+                    {visibleDays.map((day, idx) => {
                       const isToday = day.date === todayDate;
                       return (
                         <div
                           key={day.date}
-                          className={`att-day-header ${isToday ? "is-today" : ""} ${day.isOff ? "is-off" : ""}`}
+                          className={`pa-day-head att-pa-sticky-head ${isToday ? "is-today" : ""} ${day.isOff ? "is-off" : ""}`}
+                          style={{ gridColumn: idx + 2, gridRow: 1 }}
+                          title={day.holidayName || undefined}
                         >
                           <span>{day.weekday}</span>
                           <strong>{day.dayNum}</strong>
@@ -367,85 +476,147 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
                       );
                     })}
 
-                    {boardPeople.map((person) => (
-                      <div key={person.key} className="att-timeline-row-group">
-                        <div className="att-person-sticky">
-                          <UserAvatar
-                            user={{ name: person.name, photoUrl: person.photoUrl }}
-                            className="att-person-avatar"
-                          />
-                          <div className="att-person-meta">
-                            <strong>{person.name}</strong>
-                            <small>{person.subtitle}</small>
-                          </div>
-                        </div>
+                    {todayIdx !== -1 && (
+                      <div
+                        className="pa-today-guide"
+                        aria-hidden="true"
+                        style={{
+                          gridColumn: todayIdx + 2,
+                          gridRow: `2 / ${boardPeople.length + 2}`,
+                        }}
+                      />
+                    )}
 
-                        {monthDays.map((day) => {
-                          const isToday = day.date === todayDate;
-                          const record = person.attendanceByDate.get(day.date);
-                          const leave = person.leaves.find(
-                            (lv) => day.date >= lv.startDate && day.date <= lv.endDate
-                          );
+                    {boardPeople.map((person, rowIdx) => {
+                      const gridRow = rowIdx + 2;
+                      const visibleLeaves = person.leaves.filter(
+                        (lv) => lv.endDate >= windowStartDate && lv.startDate <= windowEndDate
+                      );
+                      return (
+                        <Fragment key={person.key}>
+                          <button
+                            type="button"
+                            className={`pa-emp-card ${person.employeeRowId && user.role !== "employee" ? "is-clickable" : ""}`}
+                            style={{ gridColumn: 1, gridRow, textAlign: "left" }}
+                            disabled={!person.employeeRowId || user.role === "employee"}
+                            onClick={() => person.employeeRowId && setSelectedEmployeeId(person.employeeRowId)}
+                          >
+                            <UserAvatar
+                              user={{ name: person.name, photoUrl: person.photoUrl }}
+                              className="pa-emp-avatar"
+                            />
+                            <div className="pa-emp-copy">
+                              <strong className="emp-name-with-id">
+                                <span>{person.name}</span>
+                                {person.employeeId && person.employeeId !== "Self" && (
+                                  <span className="emp-short-id">{shortEmployeeId(person.employeeId)}</span>
+                                )}
+                              </strong>
+                              <small>{person.subtitle}</small>
+                            </div>
+                          </button>
 
-                          let pillClass = "";
-                          let pillText = "";
-                          let pillBadge = "";
-                          let tooltip = `${person.name} · ${formatDate(day.date)}`;
-
-                          if (record) {
+                          {visibleDays.map((day, dayIdx) => {
+                            const record = person.attendanceByDate.get(day.date);
+                            const coveredByLeave = visibleLeaves.some(
+                              (lv) => day.date >= lv.startDate && day.date <= lv.endDate
+                            );
                             const pct =
-                              expectedMinutes && record.workedMinutes !== null
+                              record && expectedMinutes && record.workedMinutes !== null
                                 ? Math.min(100, Math.round((record.workedMinutes / expectedMinutes) * 100))
                                 : null;
-                            if (record.exceptionStatus) {
-                              pillClass = "att-pill-amber";
-                              pillText = record.workedMinutes !== null ? durationLabel(record.workedMinutes) : "Exception";
-                              pillBadge = "Review";
-                            } else if (record.workedMinutes === null) {
-                              pillClass = "att-pill-blue";
-                              pillText = "Active";
-                              pillBadge = formatTime(record.checkIn, timezone);
-                            } else if (pct !== null && pct >= 100) {
-                              pillClass = "att-pill-green";
-                              pillText = durationLabel(record.workedMinutes);
-                            } else {
-                              pillClass = "att-pill-sky";
-                              pillText = durationLabel(record.workedMinutes);
-                            }
-                            tooltip = `${person.name} · ${formatDate(day.date)}\nCheck-in: ${formatTime(record.checkIn, timezone)} | Check-out: ${formatTime(record.checkOut, timezone)} | Hours: ${durationLabel(record.workedMinutes)}`;
-                          } else if (leave) {
-                            const approved = leave.status === "approved";
-                            pillClass = approved ? "att-pill-purple" : "att-pill-pending";
-                            pillText = leave.leaveType || "Leave";
-                            pillBadge = approved ? "Approved" : "Pending";
-                            tooltip = `${person.name} · ${leave.leaveType} (${leave.status})\n${formatDate(leave.startDate)} – ${formatDate(leave.endDate)}`;
-                          }
 
-                          return (
-                            <div
-                              key={`${person.key}-${day.date}`}
-                              className={`att-day-cell ${day.isOff ? "is-off" : ""} ${isToday ? "is-today-col" : ""}`}
-                              title={tooltip}
-                            >
-                              {isToday && <span className="att-today-line" aria-hidden="true" />}
-                              {pillClass && (
-                                <div className={`att-event-pill ${pillClass}`}>
-                                  {leave && !record ? (
-                                    <Palmtree size={12} />
-                                  ) : pillClass === "att-pill-green" ? (
-                                    <CheckCircle2 size={12} />
+                            let pillClass = "";
+                            let pillLabel = "";
+                            let pillSub = "";
+                            let tooltip = day.holidayName
+                              ? `${person.name} · ${formatDate(day.date)} · ${day.holidayName}`
+                              : `${person.name} · ${formatDate(day.date)}`;
+
+                            if (record && !coveredByLeave) {
+                              if (record.exceptionStatus) {
+                                pillClass = "att-day-pill is-amber";
+                                pillLabel = "Review";
+                              } else if (record.workedMinutes === null) {
+                                pillClass = "att-day-pill is-live";
+                                pillLabel = "Active";
+                                pillSub = formatTime(record.checkIn, timezone);
+                              } else if (pct !== null && pct >= 100) {
+                                pillClass = "att-day-pill is-green";
+                                pillLabel = durationLabel(record.workedMinutes);
+                              } else {
+                                pillClass = "att-day-pill is-sky";
+                                pillLabel = durationLabel(record.workedMinutes);
+                              }
+                              tooltip = `${person.name} · ${formatDate(day.date)}\nCheck-in: ${formatTime(record.checkIn, timezone)} | Check-out: ${formatTime(record.checkOut, timezone)} | Hours: ${durationLabel(record.workedMinutes)}`;
+                            }
+
+                            return (
+                              <div
+                                key={`${person.key}-${day.date}`}
+                                className={`pa-cell att-pa-cell ${day.isOff ? "is-off" : ""}`}
+                                style={{ gridColumn: dayIdx + 2, gridRow }}
+                                title={tooltip}
+                              >
+                                {pillClass && (
+                                  <div className={pillClass}>
+                                    {pillClass.includes("is-green") ? (
+                                      <CheckCircle2 size={11} />
+                                    ) : (
+                                      <Clock3 size={11} />
+                                    )}
+                                    <span>{pillLabel}</span>
+                                    {pillSub && <small>{pillSub}</small>}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+
+                          {visibleLeaves.map((lv) => {
+                            const clampedStart = lv.startDate < windowStartDate ? windowStartDate : lv.startDate;
+                            const clampedEnd = lv.endDate > windowEndDate ? windowEndDate : lv.endDate;
+                            const startIdx = visibleDays.findIndex((d) => d.date === clampedStart);
+                            const endIdx = visibleDays.findIndex((d) => d.date === clampedEnd);
+                            if (startIdx === -1 || endIdx === -1 || endIdx < startIdx) return null;
+
+                            const spanDays = endIdx - startIdx + 1;
+                            const tone = leaveTone(lv);
+                            const label = formatLeaveLabel(lv.leaveType);
+                            const statusLabel = lv.status[0].toUpperCase() + lv.status.slice(1);
+
+                            return (
+                              <div
+                                key={`lv-${person.key}-${lv.id}`}
+                                className={`pa-leave-bar ${tone.cls} ${spanDays === 1 ? "is-single-day" : ""} ${spanDays === 2 ? "is-two-day" : ""}`}
+                                style={{
+                                  gridColumn: `${startIdx + 2} / ${endIdx + 3}`,
+                                  gridRow,
+                                }}
+                                title={`${person.name} · ${label} (${statusLabel}) · ${formatDate(lv.startDate)} – ${formatDate(lv.endDate)}`}
+                              >
+                                <span className="pa-bar-icon">
+                                  {tone.kind === "sick" ? (
+                                    <HeartPulse size={15} />
+                                  ) : tone.kind === "vacation" ? (
+                                    <Palmtree size={15} />
                                   ) : (
-                                    <Clock3 size={12} />
+                                    <LogOut size={15} />
                                   )}
-                                  <span className="att-pill-label">{pillText}</span>
-                                  {pillBadge && <span className="att-pill-badge">{pillBadge}</span>}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ))}
+                                </span>
+                                {spanDays >= 2 && <span className="pa-bar-title">{label}</span>}
+                                {spanDays >= 3 && (
+                                  <span className="pa-bar-status">
+                                    <i className={`pa-status-dot is-${lv.status}`} />
+                                    {statusLabel}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </Fragment>
+                      );
+                    })}
                   </div>
                 </div>
               ) : (
@@ -486,8 +657,11 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
                                   className="table-avatar"
                                 />
                                 <div>
-                                  <div>{row.name}</div>
-                                  <small className="table-sub">{row.employeeId}</small>
+                                  <div className="emp-name-with-id">
+                                    <strong>{row.name}</strong>
+                                    {row.employeeId && <span className="emp-short-id">{shortEmployeeId(row.employeeId)}</span>}
+                                  </div>
+                                  <small className="table-sub">{row.position || "Employee"}</small>
                                 </div>
                               </div>
                             </td>
@@ -539,6 +713,13 @@ export function AttendancePage({ user, notify }: AttendancePageProps) {
           policy. Overtime is not included in the displayed completion percentage.
         </span>
       </div>
+      {selectedEmployeeId && (
+        <EmployeeAttendanceDetail
+          employeeId={selectedEmployeeId}
+          onClose={() => setSelectedEmployeeId(null)}
+          onEmployeeChange={setSelectedEmployeeId}
+        />
+      )}
     </div>
   );
 }

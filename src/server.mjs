@@ -446,6 +446,66 @@ function makeSession(res, userId) {
   return { rawSession, csrf };
 }
 
+function activePeopleSummary(today, employeeIds = null) {
+  if (Array.isArray(employeeIds) && employeeIds.length === 0) return [];
+  const scope = Array.isArray(employeeIds)
+    ? `WHERE e.id IN (${employeeIds.map(() => "?").join(",")})`
+    : "";
+  const params = Array.isArray(employeeIds)
+    ? [today, today, today, ...employeeIds]
+    : [today, today, today];
+  return db.prepare(`
+    SELECT e.id, e.full_name AS name, e.employee_id AS employeeId, u.email AS email, u.role,
+           e.position AS position,
+           e.employment_type AS employmentType, e.photo_url AS photoUrl,
+           e.team_id AS teamId, t.name AS team,
+           u.active AS accountActive,
+           CASE
+             WHEN u.active = 0 THEN 'inactive'
+             WHEN leave.id IS NOT NULL THEN
+               CASE LOWER(leave_type.name)
+                 WHEN 'sick leave' THEN CASE leave.status WHEN 'pending' THEN 'sick_leave_pending' ELSE 'sick_leave' END
+                 WHEN 'casual leave' THEN CASE leave.status WHEN 'pending' THEN 'casual_leave_pending' ELSE 'casual_leave' END
+                 WHEN 'personal leave request' THEN CASE leave.status WHEN 'pending' THEN 'personal_leave_pending' ELSE 'personal_leave' END
+                 WHEN 'annual leave' THEN CASE leave.status WHEN 'pending' THEN 'annual_leave_pending' ELSE 'annual_leave' END
+                 WHEN 'unpaid leave' THEN CASE leave.status WHEN 'pending' THEN 'unpaid_leave_pending' ELSE 'unpaid_leave' END
+                 ELSE CASE leave.status WHEN 'pending' THEN 'leave_pending' ELSE 'leave' END
+               END
+             WHEN attendance.id IS NOT NULL THEN 'active'
+             ELSE 'inactive'
+           END AS status,
+           CASE
+             WHEN u.active = 0 THEN 'Inactive'
+             WHEN leave.id IS NOT NULL THEN
+               CASE WHEN leave.status = 'pending' THEN 'Pending ' ELSE '' END || leave_type.name
+             WHEN attendance.id IS NOT NULL THEN 'Active'
+             ELSE 'Inactive'
+           END AS statusLabel,
+           leave_type.name AS leaveType,
+           leave.status AS leaveStatus,
+           attendance.check_in AS todayCheckIn,
+           attendance.check_out AS todayCheckOut,
+           attendance.worked_minutes AS todayWorkedMinutes,
+           attendance.break_minutes AS todayBreakMinutes
+    FROM employees e
+    JOIN users u ON u.id = e.user_id
+    LEFT JOIN leave_requests leave ON leave.id = (
+      SELECT candidate.id FROM leave_requests candidate
+      WHERE candidate.employee_id = e.id
+        AND candidate.status IN ('pending', 'approved')
+        AND candidate.start_date <= ? AND candidate.end_date >= ?
+      ORDER BY CASE candidate.status WHEN 'approved' THEN 0 ELSE 1 END, candidate.id DESC
+      LIMIT 1
+    )
+    LEFT JOIN leave_types leave_type ON leave_type.id = leave.leave_type_id
+    LEFT JOIN teams t ON t.id = e.team_id
+    LEFT JOIN attendance_records attendance ON attendance.employee_id = e.id
+      AND attendance.attendance_date = ?
+    ${scope}
+    ORDER BY e.full_name
+  `).all(...params);
+}
+
 function buildDashboard(user, context) {
   const settings = settingsObject();
   const today = currentDateInZone(settings.timezone, undefined, context);
@@ -462,54 +522,7 @@ function buildDashboard(user, context) {
       emailConfigured: smtpConfiguration().configured,
       employees: db.prepare("SELECT COUNT(*) AS value FROM employees e JOIN users u ON u.id = e.user_id WHERE u.active = 1").get().value,
       interns: db.prepare("SELECT COUNT(*) AS value FROM employees e JOIN users u ON u.id = e.user_id WHERE e.employment_type = 'intern' AND u.active = 1").get().value,
-      activePeople: db.prepare(`
-        SELECT e.id, e.full_name AS name, e.employee_id AS employeeId, u.role,
-               e.employment_type AS employmentType, e.photo_url AS photoUrl,
-               e.team_id AS teamId, t.name AS team,
-               u.active AS accountActive,
-               CASE
-                 WHEN u.active = 0 THEN 'inactive'
-                 WHEN leave.id IS NOT NULL THEN
-                   CASE LOWER(leave_type.name)
-                     WHEN 'sick leave' THEN CASE leave.status WHEN 'pending' THEN 'sick_leave_pending' ELSE 'sick_leave' END
-                     WHEN 'casual leave' THEN CASE leave.status WHEN 'pending' THEN 'casual_leave_pending' ELSE 'casual_leave' END
-                     WHEN 'personal leave request' THEN CASE leave.status WHEN 'pending' THEN 'personal_leave_pending' ELSE 'personal_leave' END
-                     WHEN 'annual leave' THEN CASE leave.status WHEN 'pending' THEN 'annual_leave_pending' ELSE 'annual_leave' END
-                     WHEN 'unpaid leave' THEN CASE leave.status WHEN 'pending' THEN 'unpaid_leave_pending' ELSE 'unpaid_leave' END
-                     ELSE CASE leave.status WHEN 'pending' THEN 'leave_pending' ELSE 'leave' END
-                   END
-                 WHEN attendance.id IS NOT NULL THEN 'active'
-                 ELSE 'inactive'
-               END AS status,
-               CASE
-                 WHEN u.active = 0 THEN 'Inactive'
-                 WHEN leave.id IS NOT NULL THEN
-                   CASE WHEN leave.status = 'pending' THEN 'Pending ' ELSE '' END || leave_type.name
-                 WHEN attendance.id IS NOT NULL THEN 'Active'
-                 ELSE 'Inactive'
-               END AS statusLabel,
-               leave_type.name AS leaveType,
-               leave.status AS leaveStatus,
-               attendance.check_in AS todayCheckIn,
-               attendance.check_out AS todayCheckOut,
-               attendance.worked_minutes AS todayWorkedMinutes,
-               attendance.break_minutes AS todayBreakMinutes
-        FROM employees e
-        JOIN users u ON u.id = e.user_id
-        LEFT JOIN leave_requests leave ON leave.id = (
-          SELECT candidate.id FROM leave_requests candidate
-          WHERE candidate.employee_id = e.id
-            AND candidate.status IN ('pending', 'approved')
-            AND candidate.start_date <= ? AND candidate.end_date >= ?
-          ORDER BY CASE candidate.status WHEN 'approved' THEN 0 ELSE 1 END, candidate.id DESC
-          LIMIT 1
-        )
-        LEFT JOIN leave_types leave_type ON leave_type.id = leave.leave_type_id
-        LEFT JOIN teams t ON t.id = e.team_id
-        LEFT JOIN attendance_records attendance ON attendance.employee_id = e.id
-          AND attendance.attendance_date = ?
-        ORDER BY e.full_name
-      `).all(today, today, today),
+      activePeople: activePeopleSummary(today),
       present: db.prepare("SELECT COUNT(*) AS value FROM attendance_records WHERE attendance_date = ?").get(today).value,
       pendingApplications: db.prepare("SELECT COUNT(*) AS value FROM employee_applications WHERE status = 'pending'").get().value,
       pendingLeaves: db.prepare("SELECT COUNT(*) AS value FROM leave_requests WHERE status = 'pending'").get().value,
@@ -601,10 +614,11 @@ function buildDashboard(user, context) {
       `).all(),
       recentApplications: db.prepare("SELECT reference, full_name AS name, employment_type AS employmentType, status, created_at AS createdAt FROM employee_applications ORDER BY id DESC LIMIT 5").all(),
       attendance: db.prepare(`
-        SELECT e.full_name AS name, e.employee_id AS employeeId, a.attendance_date AS date,
-               e.photo_url AS photoUrl, a.check_in AS checkIn, a.check_out AS checkOut,
+        SELECT e.id AS employeeRowId, e.full_name AS name, e.employee_id AS employeeId,
+               e.position AS position, u.role AS role, u.email AS email,
+               a.attendance_date AS date, e.photo_url AS photoUrl, a.check_in AS checkIn, a.check_out AS checkOut,
                a.worked_minutes AS workedMinutes, a.break_minutes AS breakMinutes
-        FROM attendance_records a JOIN employees e ON e.id = a.employee_id
+        FROM attendance_records a JOIN employees e ON e.id = a.employee_id JOIN users u ON u.id = e.user_id
         WHERE a.attendance_date = ? ORDER BY a.check_in DESC LIMIT 8
       `).all(today),
     };
@@ -614,10 +628,11 @@ function buildDashboard(user, context) {
     const employeeIds = visible.map((employee) => employee.id);
     const placeholders = employeeIds.map(() => "?").join(",");
     const teamAttendance = employeeIds.length ? db.prepare(`
-      SELECT e.full_name AS name, e.employee_id AS employeeId, a.attendance_date AS date,
-             e.photo_url AS photoUrl, a.check_in AS checkIn, a.check_out AS checkOut,
+      SELECT e.id AS employeeRowId, e.full_name AS name, e.employee_id AS employeeId,
+             e.position AS position, u.role AS role, u.email AS email,
+             a.attendance_date AS date, e.photo_url AS photoUrl, a.check_in AS checkIn, a.check_out AS checkOut,
              a.worked_minutes AS workedMinutes, a.break_minutes AS breakMinutes
-      FROM attendance_records a JOIN employees e ON e.id = a.employee_id
+      FROM attendance_records a JOIN employees e ON e.id = a.employee_id JOIN users u ON u.id = e.user_id
       WHERE a.attendance_date = ? AND e.id IN (${placeholders}) ORDER BY a.check_in DESC
     `).all(today, ...employeeIds) : [];
     const trend = employeeIds.length ? db.prepare(`
@@ -641,6 +656,7 @@ function buildDashboard(user, context) {
       attendanceDayPolicy,
       settings,
       teamMembers: visible.filter((employee) => employee.active).length,
+      activePeople: activePeopleSummary(today, employeeIds),
       present: teamAttendance.length,
       pendingLeaves: pendingTeamLeaves,
       attendanceExceptions: exceptions.length,
@@ -1419,9 +1435,11 @@ function attendanceRecordsFor(user, month) {
   if (!/^\d{4}-\d{2}$/.test(month)) fail(400, "Month must use YYYY-MM format.");
   if (user.role === "ceo" || user.role === "hr") {
     return db.prepare(`
-      SELECT a.id, a.attendance_date AS date, e.employee_id AS employeeId, e.full_name AS name, a.check_in AS checkIn,
-             a.check_out AS checkOut, a.worked_minutes AS workedMinutes, x.status AS exceptionStatus
+      SELECT a.id, e.id AS employeeRowId, a.attendance_date AS date, e.employee_id AS employeeId, e.full_name AS name,
+             e.position AS position, u.email AS email, e.photo_url AS photoUrl,
+             a.check_in AS checkIn, a.check_out AS checkOut, a.worked_minutes AS workedMinutes, x.status AS exceptionStatus
       FROM attendance_records a JOIN employees e ON e.id = a.employee_id
+      JOIN users u ON u.id = e.user_id
       LEFT JOIN attendance_exceptions x ON x.employee_id = e.id AND x.attendance_date = a.attendance_date
       WHERE substr(a.attendance_date, 1, 7) = ? ORDER BY a.attendance_date DESC, e.full_name
     `).all(month);
@@ -1431,9 +1449,11 @@ function attendanceRecordsFor(user, month) {
     if (visible.length === 0) return [];
     const placeholders = visible.map(() => "?").join(",");
     return db.prepare(`
-      SELECT a.id, a.attendance_date AS date, e.employee_id AS employeeId, e.full_name AS name, a.check_in AS checkIn,
-             a.check_out AS checkOut, a.worked_minutes AS workedMinutes, x.status AS exceptionStatus
+      SELECT a.id, e.id AS employeeRowId, a.attendance_date AS date, e.employee_id AS employeeId, e.full_name AS name,
+             e.position AS position, u.email AS email, e.photo_url AS photoUrl,
+             a.check_in AS checkIn, a.check_out AS checkOut, a.worked_minutes AS workedMinutes, x.status AS exceptionStatus
       FROM attendance_records a JOIN employees e ON e.id = a.employee_id
+      JOIN users u ON u.id = e.user_id
       LEFT JOIN attendance_exceptions x ON x.employee_id = e.id AND x.attendance_date = a.attendance_date
       WHERE substr(a.attendance_date, 1, 7) = ? AND e.id IN (${placeholders}) ORDER BY a.attendance_date DESC, e.full_name
     `).all(month, ...visible);
@@ -2079,7 +2099,7 @@ async function route(req, res, context, body, url) {
       const marks = visible.map(() => "?").join(",");
       return { status: 200, body: db.prepare(`
         SELECT c.id, c.attendance_record_id AS attendanceRecordId, e.full_name AS employeeName,
-               e.employee_id AS employeeCode, r.attendance_date AS date, r.check_in AS currentCheckIn,
+               e.employee_id AS employeeCode, e.photo_url AS photoUrl, r.attendance_date AS date, r.check_in AS currentCheckIn,
                r.check_out AS currentCheckOut, c.proposed_check_in AS proposedCheckIn,
                c.proposed_check_out AS proposedCheckOut, c.reason, c.status, c.reviewed_at AS reviewedAt
         FROM attendance_corrections c JOIN attendance_records r ON r.id = c.attendance_record_id
@@ -2382,7 +2402,7 @@ async function route(req, res, context, body, url) {
     const scope = visibleIds ? `AND r.employee_id IN (${placeholders})` : "";
     const rows = db.prepare(`
       SELECT r.id AS attendanceRecordId, r.attendance_date AS workDate,
-             e.full_name AS employeeName, e.employee_id AS employeeCode,
+             e.full_name AS employeeName, e.employee_id AS employeeCode, e.photo_url AS photoUrl,
              r.check_in AS checkIn, r.check_out AS checkOut,
              r.worked_minutes AS activeWorkMinutes, r.break_minutes AS breakMinutes,
              a.report_due_at AS dueAt, a.report_submitted_at AS submittedAt,
@@ -2406,7 +2426,7 @@ async function route(req, res, context, body, url) {
                r.work_date AS workDate, r.work_summary AS workSummary,
                r.project_reference AS projectReference, r.blockers,
                r.submitted_at AS submittedAt, r.updated_at AS updatedAt,
-               e.full_name AS employeeName, e.employee_id AS companyEmployeeId,
+               e.full_name AS employeeName, e.employee_id AS companyEmployeeId, e.photo_url AS photoUrl,
                d.name AS department, a.worked_minutes AS workedMinutes,
                a.checkout_reason AS checkoutReason
         FROM daily_work_reports r
@@ -2426,7 +2446,7 @@ async function route(req, res, context, body, url) {
                r.work_date AS workDate, r.work_summary AS workSummary,
                r.project_reference AS projectReference, r.blockers,
                r.submitted_at AS submittedAt, r.updated_at AS updatedAt,
-               e.full_name AS employeeName, e.employee_id AS companyEmployeeId,
+               e.full_name AS employeeName, e.employee_id AS companyEmployeeId, e.photo_url AS photoUrl,
                d.name AS department, a.worked_minutes AS workedMinutes,
                a.checkout_reason AS checkoutReason
         FROM daily_work_reports r
@@ -2472,7 +2492,7 @@ async function route(req, res, context, body, url) {
                r.work_date AS workDate, r.work_summary AS workSummary,
                r.project_reference AS projectReference, r.blockers,
                r.submitted_at AS submittedAt, r.updated_at AS updatedAt,
-               e.full_name AS employeeName, e.employee_id AS companyEmployeeId,
+               e.full_name AS employeeName, e.employee_id AS companyEmployeeId, e.photo_url AS photoUrl,
                d.name AS department, a.worked_minutes AS workedMinutes,
                a.checkout_reason AS checkoutReason
         FROM daily_work_reports r
@@ -2533,6 +2553,7 @@ async function route(req, res, context, body, url) {
     if (user.role === "ceo" || user.role === "hr") {
       return { status: 200, body: db.prepare(`
         SELECT lr.id, lr.employee_id AS employeeRowId, e.full_name AS name, e.employee_id AS employeeId,
+               e.photo_url AS photoUrl,
                lt.name AS leaveType, lr.start_date AS startDate, lr.end_date AS endDate, lr.reason, lr.status,
                lr.working_days_count AS workingDays, lr.pay_treatment AS payTreatment,
                lr.requires_ceo_approval AS requiresCeoApproval, lr.excess_days AS excessDays,
@@ -2547,6 +2568,7 @@ async function route(req, res, context, body, url) {
       const placeholders = visible.map(() => "?").join(",");
       return { status: 200, body: db.prepare(`
         SELECT lr.id, lr.employee_id AS employeeRowId, e.full_name AS name, e.employee_id AS employeeId,
+               e.photo_url AS photoUrl,
                lt.name AS leaveType, lr.start_date AS startDate, lr.end_date AS endDate, lr.reason, lr.status,
                lr.working_days_count AS workingDays, lr.pay_treatment AS payTreatment,
                lr.requires_ceo_approval AS requiresCeoApproval, lr.excess_days AS excessDays,
@@ -2875,6 +2897,9 @@ async function route(req, res, context, body, url) {
                  task.created_at AS createdAt, task.updated_at AS updatedAt, task.completed_at AS completedAt,
                  task.team_id AS teamId, team.name AS teamName, task.assigned_to AS assigneeId,
                  assignee.full_name AS assigneeName, assignee.employee_id AS assigneeCode,
+                 assignee.photo_url AS assigneePhotoUrl, assignee.employment_type AS assigneeEmploymentType,
+                 assignee.position AS assigneePosition,
+                 (SELECT COUNT(*) FROM team_task_submissions s WHERE s.task_id = task.id) AS submissionCount,
                  task.created_by AS assignedById, creator.email AS assignedByEmail
           FROM team_tasks task JOIN teams team ON team.id = task.team_id
           JOIN employees assignee ON assignee.id = task.assigned_to
@@ -2892,6 +2917,9 @@ async function route(req, res, context, body, url) {
                  task.created_at AS createdAt, task.updated_at AS updatedAt, task.completed_at AS completedAt,
                  task.team_id AS teamId, team.name AS teamName, task.assigned_to AS assigneeId,
                  assignee.full_name AS assigneeName, assignee.employee_id AS assigneeCode,
+                 assignee.photo_url AS assigneePhotoUrl, assignee.employment_type AS assigneeEmploymentType,
+                 assignee.position AS assigneePosition,
+                 (SELECT COUNT(*) FROM team_task_submissions s WHERE s.task_id = task.id) AS submissionCount,
                  task.created_by AS assignedById, creator.email AS assignedByEmail
           FROM team_tasks task JOIN teams team ON team.id = task.team_id
           JOIN employees assignee ON assignee.id = task.assigned_to
@@ -2908,6 +2936,9 @@ async function route(req, res, context, body, url) {
                task.created_at AS createdAt, task.updated_at AS updatedAt, task.completed_at AS completedAt,
                task.team_id AS teamId, team.name AS teamName, task.assigned_to AS assigneeId,
                assignee.full_name AS assigneeName, assignee.employee_id AS assigneeCode,
+               assignee.photo_url AS assigneePhotoUrl, assignee.employment_type AS assigneeEmploymentType,
+               assignee.position AS assigneePosition,
+               (SELECT COUNT(*) FROM team_task_submissions s WHERE s.task_id = task.id) AS submissionCount,
                task.created_by AS assignedById, creator.email AS assignedByEmail
         FROM team_tasks task JOIN teams team ON team.id = task.team_id
         JOIN employees assignee ON assignee.id = task.assigned_to
@@ -2947,6 +2978,96 @@ async function route(req, res, context, body, url) {
         return Number(result.lastInsertRowid);
       });
       return { status: 201, body: { ok: true, id: taskId } };
+    }
+  }
+  const taskSubmissionsDownload = path.match(/^\/api\/tasks\/(\d+)\/submissions\/(\d+)\/download$/);
+  if (method === "GET" && taskSubmissionsDownload) {
+    const user = requireUser(context);
+    requireRole(user, "ceo", "team_lead", "employee");
+    const taskId = requiredPositiveInteger(taskSubmissionsDownload[1], "Task ID");
+    const subId = requiredPositiveInteger(taskSubmissionsDownload[2], "Submission ID");
+    const task = db.prepare("SELECT id, team_id AS teamId, assigned_to AS assigneeId FROM team_tasks WHERE id = ?").get(taskId);
+    if (!task) fail(404, "Task not found.");
+    if (user.role === "employee") {
+      const employee = getEmployeeForUser(user);
+      if (employee.id !== task.assigneeId) fail(403, "You can access deliverables only for tasks assigned to you.");
+    } else if (user.role === "team_lead") {
+      const team = db.prepare("SELECT team_id AS teamId FROM team_members WHERE employee_id = ?").get(user.employee_row_id);
+      if (!team || team.teamId !== task.teamId) fail(403, "This task is outside your assigned team.");
+    }
+    const row = db.prepare(`
+      SELECT id, file_name AS fileName, relative_path AS relativePath, mime_type AS mimeType, data_url AS dataUrl
+      FROM team_task_submissions WHERE id = ? AND task_id = ?
+    `).get(subId, taskId);
+    if (!row) fail(404, "Deliverable file not found.");
+    return { status: 200, body: row };
+  }
+  const taskSubmissionsAction = path.match(/^\/api\/tasks\/(\d+)\/submissions$/);
+  if (taskSubmissionsAction) {
+    const user = requireUser(context);
+    requireRole(user, "ceo", "team_lead", "employee");
+    const taskId = requiredPositiveInteger(taskSubmissionsAction[1], "Task ID");
+    const task = db.prepare("SELECT id, team_id AS teamId, assigned_to AS assigneeId, title, created_by AS createdBy FROM team_tasks WHERE id = ?").get(taskId);
+    if (!task) fail(404, "Task not found.");
+    if (user.role === "employee") {
+      const employee = getEmployeeForUser(user);
+      if (employee.id !== task.assigneeId) fail(403, "You can access deliverables only for tasks assigned to you.");
+    } else if (user.role === "team_lead") {
+      const team = db.prepare("SELECT team_id AS teamId FROM team_members WHERE employee_id = ?").get(user.employee_row_id);
+      if (!team || team.teamId !== task.teamId) fail(403, "This task is outside your assigned team.");
+    }
+    if (method === "GET") {
+      const rows = db.prepare(`
+        SELECT s.id, s.file_name AS fileName, s.relative_path AS relativePath, s.mime_type AS mimeType,
+               s.size_bytes AS sizeBytes, s.note, s.created_at AS createdAt, e.full_name AS submittedByName
+        FROM team_task_submissions s
+        JOIN employees e ON e.id = s.submitted_by
+        WHERE s.task_id = ?
+        ORDER BY s.id DESC LIMIT 200
+      `).all(taskId);
+      return { status: 200, body: rows };
+    }
+    if (method === "POST") {
+      const employee = getEmployeeForUser(user);
+      if (employee.id !== task.assigneeId) fail(403, "Only the assigned member can submit deliverables for this task.");
+      const files = Array.isArray(body.files) ? body.files : [];
+      if (files.length === 0 || files.length > 25) fail(400, "Upload between 1 and 25 files at a time.");
+      const note = typeof body.note === "string" ? body.note.trim().slice(0, 500) : "";
+      const now = timestamp();
+      const insertedIds = withTransaction(() => {
+        const ids = [];
+        const insertStmt = db.prepare(`
+          INSERT INTO team_task_submissions (task_id, submitted_by, relative_path, file_name, mime_type, size_bytes, data_url, note, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const item of files) {
+          if (!item || typeof item !== "object") fail(400, "Invalid file submission entry.");
+          const fileName = requiredString(item.fileName, "File name", 180, 1);
+          const relativePath = typeof item.relativePath === "string" && item.relativePath.trim()
+            ? item.relativePath.trim().slice(0, 320).replace(/^\/+/, "")
+            : fileName;
+          const mimeType = typeof item.mimeType === "string" && item.mimeType.trim()
+            ? item.mimeType.trim().slice(0, 120)
+            : "application/octet-stream";
+          const dataUrl = typeof item.dataUrl === "string" ? item.dataUrl : "";
+          if (!dataUrl.startsWith("data:") || !dataUrl.includes(";base64,")) {
+            fail(400, `File "${fileName}" must be encoded as a valid base64 data URL.`);
+          }
+          const base64Part = dataUrl.split(";base64,")[1] || "";
+          const sizeBytes = Buffer.byteLength(base64Part, "base64");
+          if (sizeBytes <= 0 || sizeBytes > 4 * 1024 * 1024) {
+            fail(400, `File "${fileName}" exceeds the 4 MB per-file limit.`);
+          }
+          const info = insertStmt.run(task.id, employee.id, relativePath, fileName, mimeType, sizeBytes, dataUrl, note, now);
+          ids.push(Number(info.lastInsertRowid));
+        }
+        audit(user.user_id, "team_task.deliverables_uploaded", "team_task", task.id, { count: files.length });
+        if (task.createdBy && task.createdBy !== user.user_id) {
+          notifyUser(task.createdBy, "task", "Assignment deliverable uploaded", `${employee.full_name} uploaded ${files.length} file(s) for "${task.title}".`);
+        }
+        return ids;
+      });
+      return { status: 201, body: { ok: true, count: insertedIds.length } };
     }
   }
   const taskStatusAction = path.match(/^\/api\/tasks\/(\d+)\/status$/);
@@ -3311,7 +3432,7 @@ const server = createServer(async (req, res) => {
         fail(415, "Requests must use application/json.");
       }
       const context = { ...getSession(req, res), req };
-      const requestMaxBytes = req.method === "POST" && url.pathname === "/api/applications"
+      const requestMaxBytes = req.method === "POST" && (url.pathname === "/api/applications" || url.pathname.endsWith("/submissions"))
         ? maxApplicationBodyBytes
         : maxBodyBytes;
       const body = req.method === "POST" ? await readBody(req, requestMaxBytes) : {};

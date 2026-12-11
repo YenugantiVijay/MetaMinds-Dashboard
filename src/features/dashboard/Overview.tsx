@@ -20,7 +20,7 @@ import {
   YAxis,
 } from "recharts";
 import type { Attendance, Dashboard, NotifyFn, Section, User } from "../../types";
-import { api, durationLabel, formatDate, formatTime } from "../../services/api";
+import { api, durationLabel, formatDate, formatTime, shortEmployeeId } from "../../services/api";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingState } from "../../components/ui/LoadingState";
@@ -73,14 +73,20 @@ function ActiveProfile({
   onProfileClick: (employeeId: number) => void;
 }) {
   const role = activePersonRole(person);
-  const worked = person.todayWorkedMinutes ?? 0;
   const breakMinutes = person.todayBreakMinutes ?? 0;
+  const isLive = !person.todayCheckOut && Boolean(person.todayCheckIn);
+  const liveElapsed = isLive && person.todayCheckIn
+    ? Math.max(0, Math.round((Date.now() - Date.parse(person.todayCheckIn)) / 60000) - breakMinutes)
+    : 0;
+  const worked = person.todayWorkedMinutes ?? liveElapsed;
   const overtime = Math.max(0, worked - 480);
   const working = Math.max(0, worked - overtime);
-  const total = working + breakMinutes + overtime;
-  const workingWidth = total ? (working / total) * 100 : 100;
-  const breakWidth = total ? (breakMinutes / total) * 100 : 0;
-  const overtimeWidth = total ? (overtime / total) * 100 : 0;
+  const shiftCanvas = 600; // 10:00 AM -> 8:00 PM (8h shift + up to 2h OT)
+  const workingWidth = Math.min(100, (working / shiftCanvas) * 100);
+  const breakWidth = Math.min(100 - workingWidth, (breakMinutes / shiftCanvas) * 100);
+  const overtimeWidth = Math.min(100 - workingWidth - breakWidth, (overtime / shiftCanvas) * 100);
+  const positionLabel = person.position || role.label;
+  const shortId = shortEmployeeId(person.employeeId);
 
   return (
     <button
@@ -89,30 +95,43 @@ function ActiveProfile({
       onClick={() => onProfileClick(person.id)}
       aria-label={`Open attendance details for ${person.name}`}
     >
-      <span className="people-status-avatar">
-        <UserAvatar user={{ name: person.name, photoUrl: person.photoUrl }} className="people-status-avatar-image" />
-        <i className="status-dot-pulse status-active" />
-      </span>
-      <span className="people-status-copy">
-        <strong>{person.name}</strong>
-        <small>{role.label} · {person.statusLabel}</small>
-      </span>
-      <span className="people-status-active-timeline" aria-label="Today's attendance timeline">
-        <span className="people-status-active-timeline-bar">
-          <i className="timeline-working" style={{ width: `${workingWidth}%` }} />
-          {breakWidth > 0 && <i className="timeline-break" style={{ width: `${breakWidth}%` }} />}
-          {overtimeWidth > 0 && <i className="timeline-overtime" style={{ width: `${overtimeWidth}%` }} />}
+      <div className="people-status-active-top">
+        <span className="people-status-avatar">
+          <UserAvatar user={{ name: person.name, photoUrl: person.photoUrl }} className="people-status-avatar-image" />
+          <i className="status-dot-pulse status-active" />
+        </span>
+        <span className="people-status-copy">
+          <strong className="emp-name-with-id">
+            <span>{person.name}</span>
+            {shortId && <span className="emp-short-id">{shortId}</span>}
+          </strong>
+          <small title={positionLabel}>{positionLabel}</small>
+        </span>
+        <span className="people-status-active-times">
+          <span><small>Clock-in</small><strong>{formatTime(person.todayCheckIn)}</strong></span>
+          <span><small>Clock-out</small><strong>{formatTime(person.todayCheckOut)}</strong></span>
+          <span><small>Duration</small><strong>{person.todayWorkedMinutes !== null && person.todayWorkedMinutes !== undefined ? durationLabel(person.todayWorkedMinutes) : durationLabel(worked)}</strong></span>
+        </span>
+      </div>
+      <span className="people-status-active-timeline" aria-label="Today's shift timeline (10 AM – 6 PM)">
+        <span className="people-status-active-timeline-bar shift-canvas-track">
+          <i className="shift-tick" style={{ left: "0%" }} />
+          <i className="shift-tick" style={{ left: "40%" }} />
+          <i className="shift-tick shift-tick-end" style={{ left: "80%" }} />
+          {workingWidth > 0 && (
+            <i
+              className={isLive ? "timeline-working-live" : "timeline-working-indigo"}
+              style={{ width: `${Math.max(2, workingWidth)}%` }}
+            />
+          )}
+          {breakWidth > 0 && <i className="timeline-break-amber" style={{ width: `${breakWidth}%` }} />}
+          {overtimeWidth > 0 && <i className="timeline-overtime-rose" style={{ width: `${overtimeWidth}%` }} />}
         </span>
         <span className="people-status-active-timeline-labels">
-          <span><i className="timeline-working" />Working</span>
-          <span><i className="timeline-break" />Break</span>
-          <span><i className="timeline-overtime" />Overtime</span>
+          <span><i className="timeline-working-indigo" />Working</span>
+          <span><i className="timeline-break-amber" />Break</span>
+          <span><i className="timeline-overtime-rose" />Overtime</span>
         </span>
-      </span>
-      <span className="people-status-active-times">
-        <span><small>Clock-in</small><strong>{formatTime(person.todayCheckIn)}</strong></span>
-        <span><small>Clock-out</small><strong>{formatTime(person.todayCheckOut)}</strong></span>
-        <span><small>Duration</small><strong>{durationLabel(person.todayWorkedMinutes)}</strong></span>
       </span>
     </button>
   );
@@ -643,56 +662,26 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           />
         </div>
         <AttendanceAnalyticsChart people={data?.activePeople ?? []} />
-        <div className="overview-grid lower-grid ceo-overview-grid">
-          <section className="panel attendance-board-panel">
-            <div className="panel-heading">
-              <div>
-                <h2>Today’s attendance</h2>
-                <p>Most recent check-ins</p>
-              </div>
-              <button className="text-button" onClick={() => onNavigate("attendance")}>
-                View attendance <ArrowUpRight size={15} />
-              </button>
+        <section className="panel attendance-board-panel" style={{ marginBottom: "20px" }}>
+          <div className="panel-heading">
+            <div>
+              <h2>Today’s attendance</h2>
+              <p>Most recent check-ins · 10:00 AM – 6:00 PM (8h shift)</p>
             </div>
-            <AttendanceTable
-              rows={Array.isArray(data?.attendance) ? data.attendance : []}
-              timezone={data?.settings?.timezone}
-              expectedMinutes={Number(data?.settings?.expected_working_minutes) || 480}
-            />
-          </section>
-          <section className="panel">
-            <div className="panel-heading">
-              <div>
-                <h2>Recent applications</h2>
-                <p>Onboarding activity</p>
-              </div>
-              <button className="text-button" onClick={() => onNavigate("applications")}>
-                View all <ArrowUpRight size={15} />
-              </button>
-            </div>
-            {data?.recentApplications?.length ? (
-              <div className="recent-list">
-                {data.recentApplications.map((item) => (
-                  <div className="recent-row" key={item.reference}>
-                    <span className="recent-avatar">{item.name.slice(0, 1).toUpperCase()}</span>
-                    <span className="recent-meta">
-                      <strong>{item.name}</strong>
-                      <small>
-                        {item.employmentType} · {item.reference}
-                      </small>
-                    </span>
-                    <StatusPill status={item.status} />
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <EmptyState
-                title="No applications yet"
-                detail="New applications will appear here after submission."
-              />
-            )}
-          </section>
-        </div>
+            <button className="text-button" onClick={() => onNavigate("attendance")}>
+              View attendance <ArrowUpRight size={15} />
+            </button>
+          </div>
+          <AttendanceTable
+            rows={Array.isArray(data?.attendance) ? data.attendance : []}
+            timezone={data?.settings?.timezone}
+            expectedMinutes={Number(data?.settings?.expected_working_minutes) || 480}
+            onEmployeeClick={(employeeId) => {
+              setSelectedEmployeeId(employeeId);
+              setEmployeeDetailOpen(true);
+            }}
+          />
+        </section>
         {data?.today && (data?.activePeople?.length ?? 0) > 0 && (
           <PlannedAbsencesBoard
             people={data.activePeople ?? []}
@@ -700,7 +689,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             onNavigate={onNavigate}
           />
         )}
-        <div className="overview-grid lower-grid">
+        <div className="overview-three-grid">
           <section className="panel overview-departments">
             <div className="panel-heading">
               <div>
@@ -726,6 +715,43 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
                 title="No department data"
                 detail="Department counts will appear after approved onboarding."
               />
+            )}
+          </section>
+          <section className="panel compact-apps-panel">
+            <div className="panel-heading">
+              <div>
+                <h2>Recent applications</h2>
+                <p>Onboarding activity</p>
+              </div>
+              <button className="text-button" onClick={() => onNavigate("applications")}>
+                View all <ArrowUpRight size={15} />
+              </button>
+            </div>
+            {data?.recentApplications?.length ? (
+              <div className="recent-list">
+                {data.recentApplications.map((item) => (
+                  <div className="recent-row" key={item.reference}>
+                    <span className="recent-avatar">{item.name.slice(0, 1).toUpperCase()}</span>
+                    <span className="recent-meta">
+                      <strong>{item.name}</strong>
+                      <small>
+                        {item.employmentType} · {item.reference}
+                      </small>
+                    </span>
+                    <StatusPill status={item.status} />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="compact-empty-apps">
+                <span className="compact-empty-icon">
+                  <FileCheck2 size={18} />
+                </span>
+                <div>
+                  <strong>No applications yet</strong>
+                  <p>New candidate submissions appear here for CEO review.</p>
+                </div>
+              </div>
             )}
           </section>
           {data?.today && (
@@ -787,9 +813,14 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           label="TEAM LEAD OVERVIEW"
           description="A focused view of your team’s attendance, schedules, and leave requests."
           action={
-            <Button variant="secondary" onClick={() => onNavigate("leave")}>
-              <CalendarDays size={16} /> Review leave
-            </Button>
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              <Button onClick={() => onNavigate("team_work")}>
+                <BriefcaseBusiness size={16} /> Assign work
+              </Button>
+              <Button variant="secondary" onClick={() => onNavigate("leave")}>
+                <CalendarDays size={16} /> Review leave
+              </Button>
+            </div>
           }
         />
         <div className="stats-grid stats-three">
@@ -815,6 +846,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             tone="tone-purple"
           />
         </div>
+        <AttendanceAnalyticsChart people={data?.activePeople ?? []} />
         <div className="overview-grid">
           <section className="panel chart-panel">
             <div className="panel-heading">
@@ -902,8 +934,19 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             rows={teamRows}
             timezone={data?.settings?.timezone}
             expectedMinutes={Number(data?.settings?.expected_working_minutes) || 480}
+            onEmployeeClick={(employeeId) => {
+              setSelectedEmployeeId(employeeId);
+              setEmployeeDetailOpen(true);
+            }}
           />
         </section>
+        {employeeDetailOpen && selectedEmployeeId && (
+          <EmployeeAttendanceDetail
+            employeeId={selectedEmployeeId}
+            onClose={() => setEmployeeDetailOpen(false)}
+            onEmployeeChange={setSelectedEmployeeId}
+          />
+        )}
         {data?.today && (
           <FutureEventsCard
             user={user}
@@ -1180,6 +1223,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
               timezone={data?.settings?.timezone}
               ownName={user.name}
               ownEmployeeId={user.employeeId}
+              ownPosition={user.position}
               ownPhotoUrl={user.photoUrl}
               expectedMinutes={Number(data?.settings?.expected_working_minutes) || 480}
             />
