@@ -140,6 +140,12 @@ test("analyzePortConflictOwners separates active, orphaned, and external listene
       name: "python.exe",
       commandLine: "python -m http.server 3002",
     },
+    {
+      pid: 9902,
+      parentPid: 1,
+      name: "node.exe",
+      commandLine: "node D:\\Projects\\MetaMinds-Dashboard\\tests\\dev-process-helpers.test.mjs",
+    },
   ];
 
   const active = analyzePortConflictOwners({
@@ -170,13 +176,17 @@ test("analyzePortConflictOwners separates active, orphaned, and external listene
   assert.equal(orphaned.externalListeners.length, 0);
 
   const external = analyzePortConflictOwners({
-    listeners: [{ port: 3002, pid: 9901 }],
+    listeners: [
+      { port: 3002, pid: 9901 },
+      { port: 5174, pid: 9902 },
+    ],
     processes,
     repoRoot,
     apiPort: 3002,
   });
-  assert.equal(external.externalListeners.length, 1);
+  assert.equal(external.externalListeners.length, 2);
   assert.equal(external.orphanedRepoListeners.length, 0);
+  assert.equal(external.activeRepoListeners.length, 0);
 });
 
 test("killProcessTree terminates a nested grandchild process holding a TCP port", async () => {
