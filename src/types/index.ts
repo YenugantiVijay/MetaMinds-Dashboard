@@ -70,6 +70,7 @@ export type DailyWorkReport = {
   updatedAt?: string | null;
   employeeName?: string;
   companyEmployeeId?: string;
+  photoUrl?: string | null;
   department?: string | null;
   workedMinutes?: number | null;
   checkoutReason?: CheckoutReason | null;
@@ -86,15 +87,20 @@ export type AutoWorkReport = {
   submittedAt?: string | null;
   employeeName?: string;
   employeeCode?: string;
+  photoUrl?: string | null;
   activeWorkMinutes?: number;
   breakMinutes?: number;
 };
 
 export type Attendance = {
   id?: number;
+  employeeRowId?: number;
   date: string;
   name?: string;
   employeeId?: string;
+  position?: string | null;
+  role?: string | null;
+  email?: string | null;
   photoUrl?: string | null;
   checkIn: string;
   checkOut: string | null;
@@ -131,6 +137,7 @@ export type Leave = {
   employeeRowId?: number;
   name?: string;
   employeeId?: string;
+  photoUrl?: string | null;
   leaveType: string;
   startDate: string;
   endDate: string;
@@ -158,7 +165,9 @@ export type Dashboard = {
     id: number;
     name: string;
     employeeId: string;
+    email?: string | null;
     role: string;
+    position?: string | null;
     employmentType: EmploymentType;
     photoUrl?: string | null;
     teamId?: number | null;

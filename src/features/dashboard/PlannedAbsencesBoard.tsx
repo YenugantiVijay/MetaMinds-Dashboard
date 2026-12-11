@@ -1,17 +1,18 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import {
   ArrowUpRight,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
-  Filter,
   HeartPulse,
   LogOut,
   Palmtree,
+  SlidersHorizontal,
 } from "lucide-react";
 import type { Dashboard, Leave, Section } from "../../types";
-import { api, formatDate } from "../../services/api";
+import { api, formatDate, shortEmployeeId } from "../../services/api";
 import { UserAvatar } from "../../components/ui/UserAvatar";
+import { classifyIndianCalendarDay } from "../../utils/indianCalendar";
 
 type ActivePerson = NonNullable<Dashboard["activePeople"]>[number];
 
@@ -28,33 +29,12 @@ type HolidayRow = {
   kind?: string;
 };
 
+const VISIBLE_DAYS = 16;
+
 function addDays(iso: string, offset: number): string {
   const [y, m, d] = iso.split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + offset));
   return dt.toISOString().slice(0, 10);
-}
-
-function isOffDay(iso: string, holidayMap: Map<string, string>): { isOff: boolean; holidayName: string | null } {
-  const holidayName = holidayMap.get(iso) ?? null;
-  if (holidayName) return { isOff: true, holidayName };
-  const [y, m, d] = iso.split("-").map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  const day = dt.getUTCDay();
-  if (day === 0) return { isOff: true, holidayName: "Sunday" };
-  if (day === 6 && d >= 8 && d <= 14) return { isOff: true, holidayName: "Second Saturday" };
-  return { isOff: false, holidayName: null };
-}
-
-function formatDayMeta(iso: string, holidayMap: Map<string, string>) {
-  const [y, m, d] = iso.split("-").map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  const { isOff, holidayName } = isOffDay(iso, holidayMap);
-  return {
-    weekday: dt.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" }),
-    dayNum: d,
-    isOff,
-    holidayName,
-  };
 }
 
 function formatWindowLabel(iso: string): string {
@@ -65,6 +45,28 @@ function formatWindowLabel(iso: string): string {
     year: "numeric",
     timeZone: "UTC",
   }).format(new Date(Date.UTC(y, m - 1, d)));
+}
+
+function formatRoleSubtitle(person: ActivePerson): string {
+  if (person.position && person.position.trim()) return person.position;
+  if (person.employmentType === "intern") return "Intern";
+  if (person.role === "team_lead") return "Team Lead";
+  if (person.role === "hr") return "Human Resources";
+  if (person.role === "ceo") return "Chief Executive Officer";
+  return person.team || "Employee";
+}
+
+function formatLeaveLabel(leaveType?: string): string {
+  if (!leaveType) return "Paid Leave";
+  const lower = leaveType.toLowerCase();
+  if (lower.includes("annual")) return "Vacation";
+  if (lower.includes("casual")) return "Paid Leave";
+  if (lower.includes("sick")) return "Sick Leave";
+  if (lower.includes("unpaid")) return "Unpaid Leave";
+  return leaveType
+    .split(" ")
+    .map((word) => (word ? word[0].toUpperCase() + word.slice(1) : ""))
+    .join(" ");
 }
 
 function leaveTone(leave: Leave): { cls: string; kind: "sick" | "vacation" | "paid" } {
@@ -81,7 +83,7 @@ export function PlannedAbsencesBoard({ people, today, onNavigate }: PlannedAbsen
   const [leaves, setLeaves] = useState<Leave[]>([]);
   const [holidays, setHolidays] = useState<HolidayRow[]>([]);
   const [statusFilter, setStatusFilter] = useState<"all" | "approved" | "pending">("all");
-  const [windowOffset, setWindowOffset] = useState(-5);
+  const [windowOffset, setWindowOffset] = useState(-8);
 
   useEffect(() => {
     let active = true;
@@ -106,13 +108,15 @@ export function PlannedAbsencesBoard({ people, today, onNavigate }: PlannedAbsen
 
   const windowStart = useMemo(() => addDays(today, windowOffset), [today, windowOffset]);
   const days = useMemo(() => {
-    return Array.from({ length: 14 }, (_, idx) => {
+    return Array.from({ length: VISIBLE_DAYS }, (_, idx) => {
       const date = addDays(windowStart, idx);
-      return { date, ...formatDayMeta(date, holidayMap) };
+      return { date, ...classifyIndianCalendarDay(date, holidayMap) };
     });
   }, [holidayMap, windowStart]);
 
   const windowEnd = days[days.length - 1]?.date ?? today;
+  const todayIdx = days.findIndex((day) => day.date === today);
+  const centerDate = days[Math.floor(days.length / 2)]?.date ?? today;
 
   const rows = useMemo(() => {
     const filteredLeaves = leaves.filter((lv) => {
@@ -128,30 +132,46 @@ export function PlannedAbsencesBoard({ people, today, onNavigate }: PlannedAbsen
       return { person, personLeaves };
     });
 
-    // Prioritize people with planned absences in the window so active bars appear at the top
     mapped.sort((a, b) => b.personLeaves.length - a.personLeaves.length);
-    return mapped.slice(0, 6);
+    return mapped.slice(0, 5);
   }, [leaves, people, statusFilter, windowEnd, windowStart]);
 
   return (
-    <section className="panel pa-board-panel">
+    <section className="panel pa-board-panel" aria-label="Planned Absences">
       <div className="pa-board-header">
-        <div>
-          <h2>Planned Absences</h2>
-        </div>
+        <h2>Planned Absences</h2>
         <div className="pa-board-actions">
           <div className="pa-date-chip">
-            <button type="button" onClick={() => setWindowOffset((v) => v - 7)} aria-label="Previous week">
+            <button
+              type="button"
+              className="pa-date-arrow"
+              onClick={() => setWindowOffset((v) => v - 7)}
+              aria-label="Previous week"
+              title="Previous week"
+            >
               <ChevronLeft size={14} />
             </button>
-            <CalendarDays size={14} />
-            <span>{formatWindowLabel(today)}</span>
-            <button type="button" onClick={() => setWindowOffset((v) => v + 7)} aria-label="Next week">
+            <button
+              type="button"
+              className="pa-date-current"
+              onClick={() => setWindowOffset(-8)}
+              title="Jump back to today"
+            >
+              <CalendarDays size={14} />
+              <span>{formatWindowLabel(centerDate)}</span>
+            </button>
+            <button
+              type="button"
+              className="pa-date-arrow"
+              onClick={() => setWindowOffset((v) => v + 7)}
+              aria-label="Next week"
+              title="Next week"
+            >
               <ChevronRight size={14} />
             </button>
           </div>
-          <label className="att-filter-pill">
-            <Filter size={14} />
+          <label className="pa-pill-control">
+            <SlidersHorizontal size={14} />
             <select
               aria-label="Filter planned absences"
               value={statusFilter}
@@ -162,21 +182,30 @@ export function PlannedAbsencesBoard({ people, today, onNavigate }: PlannedAbsen
               <option value="pending">Pending</option>
             </select>
           </label>
-          <button type="button" className="att-view-btn" onClick={() => onNavigate("leave")}>
-            View all <ArrowUpRight size={14} />
+          <button type="button" className="pa-pill-btn" onClick={() => onNavigate("leave")}>
+            <ArrowUpRight size={14} /> View all
           </button>
         </div>
       </div>
 
-      <div className="pa-grid-scroll">
-        <div className="pa-grid">
-          <div className="pa-header-corner">Employees</div>
-          {days.map((day) => {
+      <div className="pa-grid-wrap">
+        <div
+          className="pa-grid"
+          style={{
+            gridTemplateColumns: `205px repeat(${days.length}, minmax(0, 1fr))`,
+          }}
+        >
+          <div className="pa-header-corner" style={{ gridColumn: 1, gridRow: 1 }}>
+            Employees
+          </div>
+
+          {days.map((day, idx) => {
             const isToday = day.date === today;
             return (
               <div
                 key={day.date}
                 className={`pa-day-head ${isToday ? "is-today" : ""} ${day.isOff ? "is-off" : ""}`}
+                style={{ gridColumn: idx + 2, gridRow: 1 }}
                 title={day.holidayName || undefined}
               >
                 <span>{day.weekday}</span>
@@ -185,29 +214,43 @@ export function PlannedAbsencesBoard({ people, today, onNavigate }: PlannedAbsen
             );
           })}
 
-          {rows.map(({ person, personLeaves }) => (
-            <div key={person.id} className="pa-row">
-              <div className="pa-emp-card">
-                <UserAvatar user={{ name: person.name, photoUrl: person.photoUrl }} className="pa-emp-avatar" />
-                <div className="pa-emp-copy">
-                  <strong>{person.name}</strong>
-                  <small>{person.team || (person.employmentType === "intern" ? "Intern" : person.role === "team_lead" ? "Team Lead" : "Employee")}</small>
-                </div>
-              </div>
+          {todayIdx !== -1 && rows.length > 0 && (
+            <div
+              className="pa-today-guide"
+              aria-hidden="true"
+              style={{
+                gridColumn: todayIdx + 2,
+                gridRow: `2 / ${rows.length + 2}`,
+              }}
+            />
+          )}
 
-              <div className="pa-row-cells">
-                {days.map((day) => {
-                  const isToday = day.date === today;
-                  return (
-                    <div
-                      key={`${person.id}-${day.date}`}
-                      className={`pa-cell ${day.isOff ? "is-off" : ""}`}
-                      title={day.holidayName || undefined}
-                    >
-                      {isToday && <span className="pa-today-dash" aria-hidden="true" />}
-                    </div>
-                  );
-                })}
+          {rows.map(({ person, personLeaves }, rowIdx) => {
+            const gridRow = rowIdx + 2;
+            return (
+              <Fragment key={person.id}>
+                <div className="pa-emp-card" style={{ gridColumn: 1, gridRow }}>
+                  <UserAvatar
+                    user={{ name: person.name, photoUrl: person.photoUrl }}
+                    className="pa-emp-avatar"
+                  />
+                  <div className="pa-emp-copy">
+                    <strong className="emp-name-with-id">
+                      <span>{person.name}</span>
+                      {person.employeeId && <span className="emp-short-id">{shortEmployeeId(person.employeeId)}</span>}
+                    </strong>
+                    <small>{formatRoleSubtitle(person)}</small>
+                  </div>
+                </div>
+
+                {days.map((day, dayIdx) => (
+                  <div
+                    key={`${person.id}-${day.date}`}
+                    className={`pa-cell ${day.isOff ? "is-off" : ""}`}
+                    style={{ gridColumn: dayIdx + 2, gridRow }}
+                    title={day.holidayName || undefined}
+                  />
+                ))}
 
                 {personLeaves.map((lv) => {
                   const clampedStart = lv.startDate < windowStart ? windowStart : lv.startDate;
@@ -216,36 +259,43 @@ export function PlannedAbsencesBoard({ people, today, onNavigate }: PlannedAbsen
                   const endIdx = days.findIndex((d) => d.date === clampedEnd);
                   if (startIdx === -1 || endIdx === -1 || endIdx < startIdx) return null;
 
+                  const spanDays = endIdx - startIdx + 1;
                   const tone = leaveTone(lv);
-                  const leftPct = (startIdx / days.length) * 100;
-                  const widthPct = ((endIdx - startIdx + 1) / days.length) * 100;
+                  const label = formatLeaveLabel(lv.leaveType);
+                  const statusLabel = lv.status[0].toUpperCase() + lv.status.slice(1);
 
                   return (
                     <div
                       key={lv.id}
-                      className={`pa-leave-bar ${tone.cls}`}
-                      style={{ left: `calc(${leftPct}% + 4px)`, width: `calc(${widthPct}% - 8px)` }}
-                      title={`${person.name} · ${lv.leaveType} (${lv.status}) · ${formatDate(lv.startDate)} – ${formatDate(lv.endDate)}`}
+                      className={`pa-leave-bar ${tone.cls} ${spanDays === 1 ? "is-single-day" : ""} ${spanDays === 2 ? "is-two-day" : ""}`}
+                      style={{
+                        gridColumn: `${startIdx + 2} / ${endIdx + 3}`,
+                        gridRow,
+                      }}
+                      title={`${person.name} · ${label} (${statusLabel}) · ${formatDate(lv.startDate)} – ${formatDate(lv.endDate)}`}
                     >
                       <span className="pa-bar-icon">
                         {tone.kind === "sick" ? (
-                          <HeartPulse size={14} />
+                          <HeartPulse size={15} />
                         ) : tone.kind === "vacation" ? (
-                          <Palmtree size={14} />
+                          <Palmtree size={15} />
                         ) : (
-                          <LogOut size={14} />
+                          <LogOut size={15} />
                         )}
                       </span>
-                      <span className="pa-bar-title">{lv.leaveType || "Leave"}</span>
-                      <span className="pa-bar-status">
-                        • {lv.status[0].toUpperCase() + lv.status.slice(1)}
-                      </span>
+                      {spanDays >= 2 && <span className="pa-bar-title">{label}</span>}
+                      {spanDays >= 3 && (
+                        <span className="pa-bar-status">
+                          <i className={`pa-status-dot is-${lv.status}`} />
+                          {statusLabel}
+                        </span>
+                      )}
                     </div>
                   );
                 })}
-              </div>
-            </div>
-          ))}
+              </Fragment>
+            );
+          })}
         </div>
       </div>
     </section>

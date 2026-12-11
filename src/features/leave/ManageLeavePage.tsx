@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { CalendarCheck2, CalendarClock, Check, CheckCircle2, Search, ShieldCheck, X } from "lucide-react";
 import type { Leave, NotifyFn, User } from "../../types";
-import { api, formatDate } from "../../services/api";
+import { api, formatDate, shortEmployeeId } from "../../services/api";
 import { Button } from "../../components/ui/Button";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { UserAvatar } from "../../components/ui/UserAvatar";
@@ -154,10 +154,12 @@ export function ManageLeavePage({ user, notify }: { user: User; notify: NotifyFn
                   <tr key={row.id}>
                     <td>
                       <div className="employee-cell-with-avatar">
-                        <UserAvatar user={{ name: row.name ?? row.employeeId ?? "Employee" }} className="table-avatar" />
+                        <UserAvatar user={{ name: row.name ?? row.employeeId ?? "Employee", photoUrl: row.photoUrl }} className="table-avatar" />
                         <div>
-                          <strong>{row.name ?? row.employeeId ?? "Employee"}</strong>
-                          <small className="table-sub">{row.employeeId}</small>
+                          <strong className="emp-name-with-id">
+                            <span>{row.name ?? row.employeeId ?? "Employee"}</span>
+                            {row.employeeId && <span className="emp-short-id">{shortEmployeeId(row.employeeId)}</span>}
+                          </strong>
                         </div>
                       </div>
                     </td>

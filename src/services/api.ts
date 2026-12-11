@@ -60,3 +60,11 @@ export function durationLabel(minutes?: number | null): string {
   if (minutes === null || minutes === undefined) return "In progress";
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
+
+export function shortEmployeeId(id?: string | null): string {
+  if (!id) return "";
+  const trimmed = id.trim();
+  const parts = trimmed.split("-");
+  const last = parts[parts.length - 1];
+  return last ? `#${last}` : trimmed;
+}

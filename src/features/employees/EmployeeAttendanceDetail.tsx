@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  CalendarDays,
   CalendarPlus,
   ChevronLeft,
   ChevronRight,
@@ -9,6 +8,7 @@ import {
   X,
 } from "lucide-react";
 import { api, durationLabel, formatDate, formatTime } from "../../services/api";
+import { CustomMonthPicker } from "../../components/ui/CustomMonthPicker";
 import { LoadingState } from "../../components/ui/LoadingState";
 import { StatusPill } from "../../components/ui/StatusPill";
 import { UserAvatar } from "../../components/ui/UserAvatar";
@@ -89,15 +89,6 @@ function comparisonParts(current: number, previous: number, minutes = false) {
   return { prefix: minutes ? "0m" : "0", suffix: "vs last month", tone: "zero" as const };
 }
 
-function formatMonthLabel(month: string) {
-  const [year, monthNumber] = month.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-IN", {
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(Date.UTC(year, monthNumber - 1, 1)));
-}
-
 function formatDayLabel(date: string, today: string) {
   if (date === today) return "Today";
   return new Intl.DateTimeFormat("en-IN", {
@@ -107,22 +98,189 @@ function formatDayLabel(date: string, today: string) {
   }).format(new Date(`${date}T00:00:00Z`));
 }
 
+function localMinutesOfDay(iso: string | null | undefined, timezone: string): number | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone: timezone || "Asia/Kolkata",
+  }).formatToParts(date);
+  const hour = Number(parts.find((part) => part.type === "hour")?.value ?? 0);
+  const minute = Number(parts.find((part) => part.type === "minute")?.value ?? 0);
+  return hour * 60 + minute;
+}
+
+function formatMinClock(totalMin: number): string {
+  const clamped = ((Math.round(totalMin) % 1440) + 1440) % 1440;
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
 function Timeline({ day, timezone }: { day: DetailDay; timezone: string }) {
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
-  const axisLabels = ["09:00", "11:00", "13:00", "15:00", "17:00", "19:00", "21:00", "23:59"];
+  const axisLabels = ["10:00", "12:00", "14:00", "16:00", "18:00", "20:00", "22:00", "00:00"];
+  const axisStart = 10 * 60; // 10:00 AM
+  const axisSpan = 14 * 60; // 10:00 -> 24:00 (840 mins)
 
-  const segments = [
-    { key: "late", label: "Late", value: day.timeline.lateMinutes, className: "img4-seg-late" },
-    { key: "working", label: "Working time", value: day.timeline.workingMinutes, className: "img4-seg-working" },
-    { key: "break", label: "Break", value: day.timeline.breakMinutes, className: "img4-seg-break" },
-    { key: "overtime", label: "Over time", value: day.timeline.overtimeMinutes, className: "img4-seg-overtime" },
-    { key: "day-off", label: "Day off", value: day.timeline.dayOffMinutes, className: "img4-seg-dayoff" },
-  ];
+  const toPct = (mins: number) => Math.max(0, Math.min(100, ((mins - axisStart) / axisSpan) * 100));
 
-  // Map segments onto a 15-hour axis (09:00 to 24:00 = 900 minutes) so bars align with the hourly ticks
-  const axisMinutes = 15 * 60;
-  const total = segments.reduce((sum, segment) => sum + segment.value, 0);
-  const scaleTotal = Math.max(axisMinutes, total);
+  type PositionedSegment = {
+    key: string;
+    label: string;
+    className: string;
+    leftPct: number;
+    widthPct: number;
+    durationMins: number;
+    timeRange: string;
+    capStart?: boolean;
+    capEnd?: boolean;
+  };
+
+  const bars: PositionedSegment[] = [];
+
+  if (day.status === "day_off") {
+    const label = day.holidayName
+      ? `Holiday · ${day.holidayName}`
+      : day.policyReason === "sunday"
+      ? "Sunday weekly off"
+      : "Second Saturday off";
+    bars.push({
+      key: "day-off",
+      label,
+      className: day.holidayName ? "img4-seg-holiday" : "img4-seg-dayoff",
+      leftPct: 0,
+      widthPct: 100,
+      durationMins: day.timeline.dayOffMinutes || 480,
+      timeRange: "Full day off",
+    });
+  } else if (day.clockIn) {
+    const inMinRaw = localMinutesOfDay(day.clockIn, timezone) ?? axisStart;
+    const outMinRaw = localMinutesOfDay(day.clockOut, timezone);
+    const lateMins = Math.max(0, inMinRaw - axisStart);
+    const workStartMin = Math.max(axisStart, inMinRaw);
+
+    if (lateMins > 0) {
+      const lateEndPct = toPct(workStartMin);
+      if (lateEndPct > 0.5) {
+        bars.push({
+          key: "late",
+          label: "Late",
+          className: "img4-seg-late",
+          leftPct: 0,
+          widthPct: Math.max(3, lateEndPct),
+          durationMins: lateMins,
+          timeRange: `10:00 – ${formatMinClock(inMinRaw)}`,
+        });
+      }
+    }
+
+    const totalWork = Math.max(0, day.timeline.workingMinutes);
+    const breakMins = Math.max(0, day.timeline.breakMinutes);
+    const overtimeMins = Math.max(0, day.timeline.overtimeMinutes);
+    const regularWork = Math.max(0, totalWork - overtimeMins);
+
+    // If session is live (no clock-out), project elapsed minutes up to current time
+    const nowMin = localMinutesOfDay(new Date().toISOString(), timezone) ?? workStartMin + 60;
+    const effectiveEnd = outMinRaw ?? Math.max(workStartMin + 30, nowMin);
+
+    if (regularWork > 0 || !day.clockOut) {
+      const regSpan = day.clockOut ? regularWork : Math.max(30, effectiveEnd - workStartMin - breakMins);
+      if (breakMins > 0 && regSpan > 40) {
+        const firstHalf = Math.round(regSpan * 0.52);
+        const secondHalf = Math.max(0, regSpan - firstHalf);
+        const w1Start = workStartMin;
+        const w1End = w1Start + firstHalf;
+        const bEnd = w1End + breakMins;
+        const w2End = bEnd + secondHalf;
+
+        const l1 = toPct(w1Start);
+        const r1 = toPct(w1End);
+        bars.push({
+          key: "work-1",
+          label: "Working time",
+          className: "img4-seg-working",
+          leftPct: l1,
+          widthPct: Math.max(4, r1 - l1),
+          durationMins: firstHalf,
+          timeRange: `${formatMinClock(w1Start)} – ${formatMinClock(w1End)}`,
+          capStart: true,
+        });
+
+        const lb = r1;
+        const rb = toPct(bEnd);
+        bars.push({
+          key: "break",
+          label: "Break",
+          className: "img4-seg-break",
+          leftPct: lb,
+          widthPct: Math.max(2.5, rb - lb),
+          durationMins: breakMins,
+          timeRange: `${formatMinClock(w1End)} – ${formatMinClock(bEnd)}`,
+        });
+
+        const l2 = rb;
+        const r2 = toPct(w2End);
+        bars.push({
+          key: "work-2",
+          label: "Working time",
+          className: "img4-seg-working",
+          leftPct: l2,
+          widthPct: Math.max(4, r2 - l2),
+          durationMins: secondHalf,
+          timeRange: `${formatMinClock(bEnd)} – ${formatMinClock(w2End)}`,
+          capEnd: overtimeMins === 0,
+        });
+
+        if (overtimeMins > 0) {
+          const otEnd = w2End + overtimeMins;
+          const lot = r2;
+          const rot = toPct(otEnd);
+          bars.push({
+            key: "overtime",
+            label: "Over time",
+            className: "img4-seg-overtime",
+            leftPct: lot,
+            widthPct: Math.max(3, rot - lot),
+            durationMins: overtimeMins,
+            timeRange: `${formatMinClock(w2End)} – ${formatMinClock(otEnd)}`,
+            capEnd: true,
+          });
+        }
+      } else {
+        const wEnd = workStartMin + regSpan;
+        const l = toPct(workStartMin);
+        const r = toPct(wEnd);
+        bars.push({
+          key: "work",
+          label: day.clockOut ? "Working time" : "Working (Live)",
+          className: "img4-seg-working",
+          leftPct: l,
+          widthPct: Math.max(4, r - l),
+          durationMins: regSpan,
+          timeRange: `${formatMinClock(workStartMin)} – ${day.clockOut ? formatMinClock(wEnd) : "Now"}`,
+          capStart: true,
+          capEnd: overtimeMins === 0,
+        });
+        if (overtimeMins > 0) {
+          const otEnd = wEnd + overtimeMins;
+          bars.push({
+            key: "overtime",
+            label: "Over time",
+            className: "img4-seg-overtime",
+            leftPct: r,
+            widthPct: Math.max(3, toPct(otEnd) - r),
+            durationMins: overtimeMins,
+            timeRange: `${formatMinClock(wEnd)} – ${formatMinClock(otEnd)}`,
+            capEnd: true,
+          });
+        }
+      }
+    }
+  }
 
   return (
     <div className="img4-timeline-wrap">
@@ -132,32 +290,30 @@ function Timeline({ day, timezone }: { day: DetailDay; timezone: string }) {
         ))}
       </div>
       <div
-        className="img4-timeline-track"
+        className="img4-timeline-track img4-timeline-positioned"
         role="img"
-        aria-label={segments.map((segment) => `${segment.label}: ${durationLabel(segment.value)}`).join(", ")}
+        aria-label={bars.map((b) => `${b.label}: ${durationLabel(b.durationMins)}`).join(", ") || "No attendance logged"}
       >
-        {segments.map((segment) =>
-          segment.value > 0 ? (
-            <div
-              key={segment.key}
-              className={`img4-segment ${segment.className}`}
-              style={{ width: `${Math.max(4, (segment.value / scaleTotal) * 100)}%` }}
-              onMouseEnter={() => setHoveredKey(segment.key)}
-              onMouseLeave={() => setHoveredKey(null)}
-              title={`${segment.label}: ${durationLabel(segment.value)}`}
-            >
-              <span className="img4-segment-text">{segment.label}</span>
-              {hoveredKey === segment.key && (
-                <div className="img4-tooltip" role="tooltip">
-                  <strong>{segment.label}</strong>
-                  <span>
-                    {day.clockIn ? `${formatTime(day.clockIn, timezone)} – ${day.clockOut ? formatTime(day.clockOut, timezone) : "Now"}` : day.date} ({durationLabel(segment.value)})
-                  </span>
-                </div>
-              )}
-            </div>
-          ) : null
-        )}
+        {bars.map((bar) => (
+          <div
+            key={bar.key}
+            className={`img4-segment img4-seg-abs ${bar.className} ${bar.capStart ? "has-cap-start" : ""} ${bar.capEnd ? "has-cap-end" : ""}`}
+            style={{ left: `${bar.leftPct}%`, width: `${bar.widthPct}%` }}
+            onMouseEnter={() => setHoveredKey(bar.key)}
+            onMouseLeave={() => setHoveredKey(null)}
+            title={`${bar.label}: ${bar.timeRange} (${durationLabel(bar.durationMins)})`}
+          >
+            {bar.widthPct >= 6.5 && <span className="img4-segment-text">{bar.label}</span>}
+            {hoveredKey === bar.key && (
+              <div className="img4-tooltip" role="tooltip">
+                <strong>{bar.label}</strong>
+                <span>
+                  {bar.timeRange} ({durationLabel(bar.durationMins)})
+                </span>
+              </div>
+            )}
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -201,12 +357,20 @@ export function EmployeeAttendanceDetail({
 
   const filteredDays = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return (detail?.days ?? []).filter((day) => {
+    const list = (detail?.days ?? []).filter((day) => {
       const matchesStatus = status === "all" || day.status === status;
       const matchesSearch = !query || `${formatDate(day.date)} ${day.status} ${day.policyReason} ${day.holidayName ?? ""}`.toLowerCase().includes(query);
       return matchesStatus && matchesSearch;
     });
-  }, [detail?.days, search, status]);
+    const today = detail?.today ?? "";
+    // Show Today & past days in descending order first (like Image 4), followed by upcoming days ascending
+    return [...list].sort((a, b) => {
+      const aFuture = today ? a.date > today : false;
+      const bFuture = today ? b.date > today : false;
+      if (aFuture !== bFuture) return aFuture ? 1 : -1;
+      return aFuture ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date);
+    });
+  }, [detail?.days, detail?.today, search, status]);
 
   function shiftMonth(offset: number) {
     const [year, monthNumber] = month.split("-").map(Number);
@@ -374,7 +538,7 @@ export function EmployeeAttendanceDetail({
 
             <div className="img4-controls-bar">
               <div className="img4-month-nav">
-                <h3>{formatMonthLabel(month)}</h3>
+                <CustomMonthPicker value={month} onChange={setMonth} align="left" compact />
                 <div className="img4-month-arrows">
                   <button type="button" onClick={() => shiftMonth(-1)} aria-label="Previous month">
                     <ChevronLeft size={15} />
@@ -383,15 +547,6 @@ export function EmployeeAttendanceDetail({
                     <ChevronRight size={15} />
                   </button>
                 </div>
-                <label className="img4-month-input-wrap" title="Pick month">
-                  <CalendarDays size={14} />
-                  <input
-                    type="month"
-                    aria-label="Attendance month"
-                    value={month}
-                    onChange={(event) => setMonth(event.target.value || detail?.month || new Date().toISOString().slice(0, 7))}
-                  />
-                </label>
               </div>
               <div className="img4-filter-controls">
                 <label className="att-search-pill">
