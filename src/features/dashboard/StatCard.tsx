@@ -7,12 +7,13 @@ export interface StatCardProps {
   detail: string;
   tone: string;
   className?: string;
+  onClick?: () => void;
   children?: ReactNode;
 }
 
-export function StatCard({ label, value, icon, detail, tone, className = "", children }: StatCardProps) {
-  return (
-    <article className={`stat-card ${className}`}>
+export function StatCard({ label, value, icon, detail, tone, className = "", onClick, children }: StatCardProps) {
+  const content = (
+    <>
       <div className="stat-top">
         <span>{label}</span>
         <span className={`stat-icon ${tone}`}>{icon}</span>
@@ -20,6 +21,20 @@ export function StatCard({ label, value, icon, detail, tone, className = "", chi
       <strong>{value}</strong>
       <p>{detail}</p>
       {children}
-    </article>
+    </>
   );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className={`stat-card stat-card-interactive ${className}`}
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return <article className={`stat-card ${className}`}>{content}</article>;
 }

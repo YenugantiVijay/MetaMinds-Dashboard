@@ -1,3 +1,5 @@
+// Temporarily commented out — People Intelligence is disabled across all portals for now.
+/*
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Activity, Bot, BrainCircuit, Check, Clock3, Search, Sparkles, Users, X } from "lucide-react";
 import type { Attendance, Dashboard, NotifyFn, User } from "../../types";
@@ -144,3 +146,5 @@ export function PeopleIntelligencePage({ user, notify }: { user: User; notify: N
 }
 
 function ShieldCheckIcon() { return <BrainCircuit size={15} aria-hidden="true"/>; }
+*/
+export {};

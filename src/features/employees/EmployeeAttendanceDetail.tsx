@@ -421,6 +421,7 @@ export function EmployeeAttendanceDetail({
           </button>
         </div>
 
+        <div className="img4-scroll-body">
         <header className="img4-header">
           <div className="img4-identity">
             <UserAvatar
@@ -605,6 +606,7 @@ export function EmployeeAttendanceDetail({
             </div>
           </>
         ) : null}
+        </div>
       </section>
     </div>
   );

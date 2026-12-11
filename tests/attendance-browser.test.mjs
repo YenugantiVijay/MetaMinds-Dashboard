@@ -775,18 +775,39 @@ test("Scenario 14 — 4-step registration collects 7 required encrypted document
   await page.getByRole("button", { name: "Close", exact: true }).click();
 });
 
-test("Scenario 15 — People Intelligence assistant and skills workspace render for the CEO", async () => {
-  await page.locator(".side-nav button:has-text('People Intelligence')").click();
-  await page.getByRole("heading", { name: "People Intelligence", exact: true }).waitFor({ state: "visible" });
-  await page.getByRole("heading", { name: "Operations pulse" }).waitFor({ state: "visible" });
-  await page.getByLabel("Ask MetaMinds").fill("How many attendance exceptions need review?");
-  await page.getByRole("button", { name: "Ask" }).click();
-  const response = page.locator(".people-intel-answer");
-  await response.waitFor({ state: "visible" });
-  assert.match(await response.innerText(), /attendance exception/i);
-  await page.getByRole("heading", { name: "Team skills map" }).waitFor({ state: "visible" });
-  await page.getByRole("heading", { name: "Attendance correction review" }).waitFor({ state: "visible" });
+test("Scenario 15 — CEO Overview late arrivals, work assigning, directory UI, and zero-gap attendance drawer", async () => {
+  await page.locator(".side-nav button:has-text('Overview')").click();
+  await page.getByRole("heading", { name: /Good / }).waitFor({ state: "visible" });
+
+  // Payroll and People Intelligence navigation links are disabled/commented out
+  assert.equal(await page.locator(".side-nav button:has-text('People Intelligence')").count(), 0);
+  assert.equal(await page.locator(".side-nav button:has-text('Payroll')").count(), 0);
+
+  // Late arrivals stat card opens the dialog
+  const lateCard = page.locator("button.stat-card-interactive", { hasText: "Late arrivals" });
+  await lateCard.waitFor({ state: "visible" });
+  await lateCard.click();
+  await page.getByRole("heading", { name: "Late arrivals today" }).waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "Close late arrivals dialog" }).click();
+
+  // CEO Work Assigning
   await page.locator(".side-nav button:has-text('Team Work')").click();
   await page.getByRole("heading", { name: "Company Work", exact: true }).waitFor({ state: "visible" });
+  await page.getByRole("heading", { name: "Assign work to staff", exact: true }).waitFor({ state: "visible" });
   await page.getByRole("heading", { name: "All team tasks", exact: true }).waitFor({ state: "visible" });
+
+  // People Directory redesigned cards + EmployeeAttendanceDetail zero-gap topbar check
+  await page.locator(".side-nav button:has-text('People directory')").click();
+  await page.getByRole("heading", { name: "Create a team", exact: true }).waitFor({ state: "visible" });
+  await page.getByRole("heading", { name: "Assign access", exact: true }).waitFor({ state: "visible" });
+
+  // Open an employee attendance detail panel and verify topbar sits flush at y=0 even when scrolled
+  await page.locator("button.table-person").first().click();
+  const topbar = page.locator(".img4-topbar");
+  await topbar.waitFor({ state: "visible" });
+  const scrollBody = page.locator(".img4-scroll-body");
+  await scrollBody.evaluate((el) => { el.scrollTop = 450; });
+  const topbarBox = await topbar.boundingBox();
+  assert.ok(topbarBox && Math.abs(topbarBox.y) <= 1, `Expected img4-topbar to sit flush at y=0, got y=${topbarBox?.y}`);
+  await page.getByRole("button", { name: "Close attendance detail" }).click();
 });

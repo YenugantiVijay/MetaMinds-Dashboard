@@ -37,6 +37,8 @@ type TeamTask = {
   assigneeEmploymentType?: "employee" | "intern";
   assigneePosition?: string | null;
   submissionCount?: number;
+  assignedByName?: string;
+  assignedByRole?: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -46,6 +48,7 @@ type TeamMember = {
   name: string;
   employeeId: string;
   position: string;
+  team?: string | null;
   employmentType?: "employee" | "intern";
   active: number;
   role: string;
@@ -112,26 +115,32 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
   const fileInputsRef = useRef<Record<number, HTMLInputElement | null>>({});
   const folderInputsRef = useRef<Record<number, HTMLInputElement | null>>({});
 
+  const isManagement = user.role === "ceo" || user.role === "hr";
+  const canAssign = isManagement || user.role === "team_lead";
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const [taskRows, policy, people] = await Promise.all([
         api<TeamTask[]>("/api/tasks"),
         api<{ today: string }>("/api/policy"),
-        user.role === "team_lead" ? api<TeamMember[]>("/api/employees") : Promise.resolve([] as TeamMember[]),
+        canAssign ? api<TeamMember[]>("/api/employees") : Promise.resolve([] as TeamMember[]),
       ]);
       setTasks(taskRows);
       setToday(policy.today);
       setDueDate((current) => current || policy.today);
-      setMembers(people.filter((person) => person.active && person.role === "employee"));
-      const firstMember = people.find((person) => person.role === "employee" && person.active);
+      const assignableMembers = people.filter((person) =>
+        person.active && (isManagement ? person.role !== "ceo" : person.role === "employee")
+      );
+      setMembers(assignableMembers);
+      const firstMember = assignableMembers[0];
       if (firstMember) setAssigneeId((current) => current || String(firstMember.id));
     } catch (error) {
       notify(error instanceof Error ? error.message : "Team work could not be loaded.", "error");
     } finally {
       setLoading(false);
     }
-  }, [notify, user.role]);
+  }, [canAssign, isManagement, notify]);
 
   useEffect(() => {
     void load();
@@ -265,7 +274,6 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
   const openCount = tasks.filter((task) => task.status !== "completed").length;
   const blockedCount = tasks.filter((task) => task.status === "blocked").length;
   const overdueCount = tasks.filter((task) => task.status !== "completed" && task.dueDate < today).length;
-  const canAssign = user.role === "team_lead";
   const isIntern = user.employmentType === "intern";
 
   if (loading) {
@@ -279,12 +287,12 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
   return (
     <div className="page-content team-work-page">
       <PageHeader
-        title={canAssign ? "Team Work" : user.role === "ceo" ? "Company Work" : "My Work"}
+        title={isManagement ? "Company Work" : canAssign ? "Team Work" : "My Work"}
         subtitle={
-          canAssign
+          isManagement
+            ? "Assign work across teams, review progress, and download submitted assignment deliverables."
+            : canAssign
             ? "Assign tasks to your employees and interns, review progress, and download submitted assignment files."
-            : user.role === "ceo"
-            ? "Monitor assigned work and intern deliverables across teams."
             : isIntern
             ? "Review your assigned tasks, update progress, and upload assignment files or project folders."
             : "Review your assigned work, due dates, and submit deliverables."
@@ -313,14 +321,16 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
         <section className="team-task-compose panel">
           <div className="panel-heading">
             <div>
-              <h2>Assign work to your team</h2>
+              <h2>{isManagement ? "Assign work to staff" : "Assign work to your team"}</h2>
               <p>Each task has one accountable owner, priority, due date, and supports deliverable file uploads.</p>
             </div>
             <ClipboardList size={19} />
           </div>
           {!members.length ? (
             <p className="team-task-empty">
-              No active employee or intern members are assigned to your team yet. Ask the CEO to assign your team and members in People Directory.
+              {isManagement
+                ? "No active employees, interns, or team leads are available yet."
+                : "No active employee or intern members are assigned to your team yet. Ask the CEO to assign your team and members in People Directory."}
             </p>
           ) : (
             <form onSubmit={createTask} className="team-task-form">
@@ -338,12 +348,23 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
               <label>
                 Assign to
                 <select required value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
-                  <option value="">Choose a team member</option>
-                  {members.map((member) => (
-                    <option key={member.id} value={member.id}>
-                      {member.name} · {member.position} ({member.employmentType === "intern" ? "Intern" : "Employee"})
-                    </option>
-                  ))}
+                  <option value="">{isManagement ? "Choose a staff member" : "Choose a team member"}</option>
+                  {members.map((member) => {
+                    const roleTag =
+                      member.employmentType === "intern"
+                        ? "Intern"
+                        : member.role === "team_lead"
+                        ? "Team Lead"
+                        : member.role === "hr"
+                        ? "HR"
+                        : "Employee";
+                    return (
+                      <option key={member.id} value={member.id}>
+                        {member.name} · {member.position}
+                        {isManagement && member.team ? ` (${member.team})` : ""} · {roleTag}
+                      </option>
+                    );
+                  })}
                 </select>
               </label>
               <label>
@@ -382,7 +403,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
       <section className="team-task-list panel">
         <div className="panel-heading">
           <div>
-            <h2>{canAssign ? "Team task board" : user.role === "ceo" ? "All team tasks" : "Assigned to me"}</h2>
+            <h2>{isManagement ? "All team tasks" : canAssign ? "Team task board" : "Assigned to me"}</h2>
             <p>{tasks.length} {tasks.length === 1 ? "task" : "tasks"} visible in your role</p>
           </div>
           <CheckCircle2 size={19} />
@@ -390,7 +411,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
         {tasks.length ? (
           <div className="team-task-cards">
             {tasks.map((task) => {
-              const isAssignee = user.role === "employee" && task.assigneeCode === user.employeeId;
+              const isAssignee = Boolean(user.employeeId && task.assigneeCode === user.employeeId);
               const isExpanded = expandedTaskId === task.id;
               const taskSubmissions = submissionsByTask[task.id] ?? [];
               const taskStaged = stagedFiles[task.id] ?? [];
@@ -414,7 +435,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
                     <span className="inline-avatar-meta">
                       {user.role === "employee" ? (
                         <>
-                          <UserRound size={14} /> Assigned by Team Lead
+                          <UserRound size={14} /> Assigned by {task.assignedByName || "Team Lead"}
                         </>
                       ) : (
                         <>
@@ -439,8 +460,7 @@ export function TeamTasksPage({ user, notify }: { user: User; notify: NotifyFn }
 
                   <div className="task-card-actions-row">
                     {task.status !== "completed" &&
-                      user.role !== "ceo" &&
-                      (user.role === "team_lead" || isAssignee) && (
+                      (canAssign || isAssignee) && (
                         <label className="task-status-control">
                           Progress
                           <select

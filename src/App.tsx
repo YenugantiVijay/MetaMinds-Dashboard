@@ -24,7 +24,7 @@ import {
 } from "./features/auth";
 
 import { Overview } from "./features/dashboard";
-import { PeopleIntelligencePage } from "./features/dashboard/PeopleIntelligencePage";
+// import { PeopleIntelligencePage } from "./features/dashboard/PeopleIntelligencePage";
 import { TeamTasksPage } from "./features/dashboard/TeamTasksPage";
 import { ApplicationsPage } from "./features/applications";
 import { DirectoryPage } from "./features/employees";
@@ -32,7 +32,7 @@ import { EmployeeProfilePage } from "./features/employees/EmployeeProfilePage";
 import { AttendancePage } from "./features/attendance";
 import { ManageLeavePage } from "./features/leave/ManageLeavePage";
 import { EmployeeLeavePage } from "./features/leave/EmployeeLeavePage";
-import { PayrollPage } from "./features/payroll";
+// import { PayrollPage } from "./features/payroll";
 import { SettingsPage } from "./features/settings";
 import { AuditPage } from "./features/audit";
 
@@ -263,7 +263,7 @@ export function App() {
           onLogout={() => void logout()}
         />
         {section === "overview" && <Overview user={user} notify={notify} onNavigate={setSection} />}
-        {section === "intelligence" && <PeopleIntelligencePage user={user} notify={notify} />}
+        {/* {section === "intelligence" && <PeopleIntelligencePage user={user} notify={notify} />} */}
         {section === "team_work" && <TeamTasksPage user={user} notify={notify} />}
         {section === "applications" && user.role === "ceo" && (
           <ApplicationsPage notify={notify} />
@@ -272,7 +272,7 @@ export function App() {
         {section === "profile" && <EmployeeProfilePage user={user} notify={notify} onPhotoChange={updatePhotoUrl} />}
         {section === "attendance" && <AttendancePage user={user} notify={notify} />}
         {section === "leave" && (user.role === "employee" ? <EmployeeLeavePage user={user} notify={notify} /> : <ManageLeavePage user={user} notify={notify} />)}
-        {section === "payroll" && user.role === "ceo" && <PayrollPage />}
+        {/* {section === "payroll" && user.role === "ceo" && <PayrollPage />} */}
         {section === "settings" && user.role === "ceo" && <SettingsPage notify={notify} />}
         {section === "audit" && user.role === "ceo" && <AuditPage notify={notify} />}
       </main>
