@@ -1,3 +1,5 @@
+// Temporarily commented out — Payroll is disabled for now.
+/*
 import { useEffect, useState } from "react";
 import { CalendarCheck2, CheckCircle2, CreditCard, FileSpreadsheet, Lock, ShieldCheck, Users } from "lucide-react";
 import { api } from "../../services/api";
@@ -164,3 +166,5 @@ export function PayrollPage() {
     </div>
   );
 }
+*/
+export {};

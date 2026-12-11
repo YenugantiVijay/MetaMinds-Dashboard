@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Search, ShieldCheck, Users } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { Search, ShieldCheck, UserPlus, Users } from "lucide-react";
 import type { NotifyFn, User } from "../../types";
-import { api } from "../../services/api";
+import { api, shortEmployeeId } from "../../services/api";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingState } from "../../components/ui/LoadingState";
@@ -37,6 +37,8 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
   const [selectedTeam, setSelectedTeam] = useState("");
   const [selectedEmployee, setSelectedEmployee] = useState("");
   const [role, setRole] = useState("employee");
+  const [creatingTeam, setCreatingTeam] = useState(false);
+  const [assigningAccess, setAssigningAccess] = useState(false);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
@@ -65,8 +67,29 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
       .includes(query.toLowerCase())
   );
 
+  const assignablePeople = useMemo(
+    () => rows.filter((person) => person.role !== "ceo"),
+    [rows],
+  );
+
+  const teamMemberCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const person of rows) {
+      if (person.team) {
+        counts.set(person.team, (counts.get(person.team) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [rows]);
+
+  const selectedPersonRecord = useMemo(
+    () => assignablePeople.find((person) => String(person.id) === selectedEmployee) ?? null,
+    [assignablePeople, selectedEmployee],
+  );
+
   async function createTeam(event: FormEvent) {
     event.preventDefault();
+    setCreatingTeam(true);
     try {
       await api("/api/teams", { method: "POST", body: JSON.stringify({ name: teamName }) });
       setTeamName("");
@@ -74,11 +97,14 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
       await load();
     } catch (error) {
       notify(error instanceof Error ? error.message : "Unable to create team.", "error");
+    } finally {
+      setCreatingTeam(false);
     }
   }
 
   async function assign(event: FormEvent) {
     event.preventDefault();
+    setAssigningAccess(true);
     try {
       await api("/api/teams/assign", {
         method: "POST",
@@ -92,6 +118,8 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
       await load();
     } catch (error) {
       notify(error instanceof Error ? error.message : "Unable to assign team member.", "error");
+    } finally {
+      setAssigningAccess(false);
     }
   }
 
@@ -99,7 +127,13 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
     <div className="page-content">
       <PageHeader
         title={user.role === "ceo" || user.role === "hr" ? "People directory" : "My team"}
-        subtitle={user.role === "ceo" ? "The CEO creates teams and appoints Team Leads here. Team Leads then assign work to their active team members." : user.role === "hr" ? "Review the employee directory and authorized attendance access for all active people." : "Your assigned team and its active members. Ask the CEO to change team membership or Team Lead assignments."}
+        subtitle={
+          user.role === "ceo"
+            ? "Create teams, manage member team assignments, and configure Team Lead or HR portal access."
+            : user.role === "hr"
+            ? "Review the employee directory and authorized attendance access for all active people."
+            : "Your assigned team and its active members. Ask the CEO to change team membership or Team Lead assignments."
+        }
         action={
           <span className="count-chip">
             {rows.length} {rows.length === 1 ? "person" : "people"}
@@ -118,87 +152,160 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
       </div>
       {user.role === "ceo" && (
         <div className="dir-admin-grid">
-          <form className="panel dir-admin-card" onSubmit={createTeam}>
+          <form className="panel dir-admin-card" onSubmit={createTeam} aria-labelledby="dir-create-team-title">
             <div className="dir-admin-head">
               <div className="dir-admin-title">
-                <span className="dir-admin-icon tone-blue">
+                <span className="dir-admin-icon tone-blue" aria-hidden="true">
                   <Users size={18} />
                 </span>
                 <div>
-                  <h2>Create a team</h2>
+                  <h2 id="dir-create-team-title">Create a team</h2>
                   <p>Organize departments into groups led by Team Leads</p>
                 </div>
               </div>
-              <span className="count-chip">{teams.length} teams</span>
+              <span className="count-chip dir-admin-count">
+                {teams.length} {teams.length === 1 ? "team" : "teams"}
+              </span>
             </div>
-            <div className="dir-admin-fields">
-              <label className="dir-field">
-                <span>Team name</span>
+
+            <div className="dir-admin-body">
+              <div className="dir-field">
+                <label htmlFor="dir-team-name">Team name</label>
                 <div className="dir-inline-action">
                   <input
+                    id="dir-team-name"
+                    name="teamName"
                     required
                     minLength={2}
+                    maxLength={80}
                     value={teamName}
                     onChange={(event) => setTeamName(event.target.value)}
                     placeholder="e.g. Platform Engineering"
                   />
-                  <Button type="submit">Create team</Button>
+                  <Button type="submit" disabled={creatingTeam || teamName.trim().length < 2}>
+                    <UserPlus size={15} />
+                    {creatingTeam ? "Creating…" : "Create team"}
+                  </Button>
                 </div>
-              </label>
+              </div>
+
+              <div className="dir-team-summary">
+                <span className="dir-team-summary-label">Active teams</span>
+                {teams.length ? (
+                  <div className="dir-team-pills">
+                    {teams.map((team) => {
+                      const count = teamMemberCounts.get(team.name) ?? 0;
+                      return (
+                        <span className="dir-team-pill" key={team.id}>
+                          <strong>{team.name}</strong>
+                          <small>{count} {count === 1 ? "member" : "members"}</small>
+                        </span>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="dir-admin-hint">No teams created yet. Add your first team above.</p>
+                )}
+              </div>
             </div>
           </form>
 
-          <form className="panel dir-admin-card" onSubmit={assign}>
+          <form className="panel dir-admin-card" onSubmit={assign} aria-labelledby="dir-assign-access-title">
             <div className="dir-admin-head">
               <div className="dir-admin-title">
-                <span className="dir-admin-icon tone-green">
+                <span className="dir-admin-icon tone-green" aria-hidden="true">
                   <ShieldCheck size={18} />
                 </span>
                 <div>
-                  <h2>Assign access</h2>
-                  <p>Appoint a Team Lead or transfer a member between teams</p>
+                  <h2 id="dir-assign-access-title">Assign access</h2>
+                  <p>Appoint a Team Lead, grant HR access, or transfer a member</p>
                 </div>
               </div>
+              <span className="count-chip dir-admin-count">
+                {assignablePeople.length} {assignablePeople.length === 1 ? "member" : "members"}
+              </span>
             </div>
-            <div className="dir-assign-fields">
-              <label className="dir-field">
-                <span>Team</span>
-                <select required value={selectedTeam} onChange={(event) => setSelectedTeam(event.target.value)}>
-                  <option value="">Choose team</option>
-                  {teams.map((team) => (
-                    <option key={team.id} value={team.id}>
-                      {team.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="dir-field">
-                <span>Person</span>
-                <select
-                  required
-                  value={selectedEmployee}
-                  onChange={(event) => setSelectedEmployee(event.target.value)}
+
+            <div className="dir-admin-body">
+              <div className="dir-assign-fields">
+                <div className="dir-field">
+                  <label htmlFor="dir-assign-team">Team</label>
+                  <select
+                    id="dir-assign-team"
+                    name="teamId"
+                    required
+                    value={selectedTeam}
+                    onChange={(event) => setSelectedTeam(event.target.value)}
+                  >
+                    <option value="">Choose team</option>
+                    {teams.map((team) => (
+                      <option key={team.id} value={team.id}>
+                        {team.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="dir-field">
+                  <label htmlFor="dir-assign-person">Person</label>
+                  <select
+                    id="dir-assign-person"
+                    name="employeeId"
+                    required
+                    value={selectedEmployee}
+                    onChange={(event) => setSelectedEmployee(event.target.value)}
+                  >
+                    <option value="">Choose person</option>
+                    {assignablePeople.map((person) => {
+                      const shortId = shortEmployeeId(person.employeeId);
+                      return (
+                        <option key={person.id} value={person.id}>
+                          {person.name}{shortId ? ` (${shortId})` : ""}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                <div className="dir-field">
+                  <label htmlFor="dir-assign-role">Role access</label>
+                  <select
+                    id="dir-assign-role"
+                    name="role"
+                    value={role}
+                    onChange={(event) => setRole(event.target.value)}
+                  >
+                    <option value="employee">Employee access</option>
+                    <option value="team_lead">Team Lead access</option>
+                    <option value="hr">HR access</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="dir-assign-footer">
+                <p className="dir-admin-hint">
+                  {selectedPersonRecord ? (
+                    <>
+                      Current:{" "}
+                      <strong>
+                        {selectedPersonRecord.team || "Unassigned"} ·{" "}
+                        {selectedPersonRecord.role === "team_lead"
+                          ? "Team Lead"
+                          : selectedPersonRecord.role === "hr"
+                          ? "HR"
+                          : "Employee"}
+                      </strong>
+                    </>
+                  ) : (
+                    "Updating role access signs out active sessions for that member."
+                  )}
+                </p>
+                <Button
+                  type="submit"
+                  disabled={assigningAccess || !teams.length || !assignablePeople.length || !selectedTeam || !selectedEmployee}
                 >
-                  <option value="">Choose person</option>
-                  {rows.map((person) => (
-                    <option key={person.id} value={person.id}>
-                      {person.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="dir-field">
-                <span>Role access</span>
-                <select value={role} onChange={(event) => setRole(event.target.value)}>
-                  <option value="employee">Employee access</option>
-                  <option value="team_lead">Team Lead access</option>
-                  <option value="hr">HR access</option>
-                </select>
-              </label>
-              <div className="dir-field dir-field-submit">
-                <span>&nbsp;</span>
-                <Button type="submit" disabled={!teams.length || !rows.length}>
-                  Assign access
+                  <ShieldCheck size={15} />
+                  {assigningAccess ? "Updating…" : "Assign access"}
                 </Button>
               </div>
             </div>

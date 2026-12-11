@@ -52,8 +52,8 @@ export function Topbar({
 
   const destinations: Array<{ label: string; section: Section; roles: User["role"][] }> = [
     { label: "Overview", section: "overview", roles: ["ceo", "hr", "team_lead", "employee"] },
-    { label: "People Intelligence", section: "intelligence", roles: ["ceo", "hr", "team_lead", "employee"] },
-    { label: "Team Work", section: "team_work", roles: ["ceo", "team_lead", "employee"] },
+    // { label: "People Intelligence", section: "intelligence", roles: ["ceo", "hr", "team_lead", "employee"] },
+    { label: "Team Work", section: "team_work", roles: ["ceo", "hr", "team_lead", "employee"] },
     {
       label: user.role === "ceo" || user.role === "hr" ? "People directory" : "My team",
       section: "employees",
@@ -63,7 +63,7 @@ export function Topbar({
     { label: "Attendance", section: "attendance", roles: ["ceo", "hr", "team_lead", "employee"] },
     { label: "Leave & Calendar", section: "leave", roles: ["ceo", "team_lead", "employee"] },
     { label: "Applications", section: "applications", roles: ["ceo"] },
-    { label: "Payroll", section: "payroll", roles: ["ceo"] },
+    // { label: "Payroll", section: "payroll", roles: ["ceo"] },
     { label: "Company settings", section: "settings", roles: ["ceo"] },
     { label: "Audit log", section: "audit", roles: ["ceo"] },
   ];

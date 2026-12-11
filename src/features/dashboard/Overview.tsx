@@ -39,6 +39,7 @@ import { AttendanceAnalyticsChart } from "./AttendanceAnalyticsChart";
 import { PlannedAbsencesBoard } from "./PlannedAbsencesBoard";
 import { FutureEventsCard } from "./FutureEventsCard";
 import { EmployeeAttendanceDetail } from "../employees/EmployeeAttendanceDetail";
+import { LateArrivalsDialog, formatShiftClock } from "./LateArrivalsDialog";
 
 export interface OverviewProps {
   user: User;
@@ -465,6 +466,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
   const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
   const [employeeDetailOpen, setEmployeeDetailOpen] = useState(false);
+  const [lateModalOpen, setLateModalOpen] = useState(false);
 
   const reload = useCallback(async () => {
     try {
@@ -606,6 +608,11 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
   if (loading && !data) return <LoadingState />;
 
   if (user.role === "ceo" || user.role === "hr") {
+    const lateArrivals = data?.lateArrivals ?? [];
+    const scheduledStart = data?.scheduledStart || data?.settings?.scheduled_start || "10:00";
+    const scheduledStartLabel = formatShiftClock(scheduledStart);
+    const companyTimezone = data?.settings?.timezone || "Asia/Kolkata";
+
     return (
       <div className="page-content">
         <OverviewHero
@@ -614,9 +621,16 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
           label={user.role === "ceo" ? "EXECUTIVE OVERVIEW" : "HR OVERVIEW"}
           description="Your central view of people, attendance, and onboarding at MetaMinds Pvt. Ltd."
           action={
-            user.role === "ceo" ? <Button variant="secondary" onClick={() => onNavigate("applications")}>
-              <FileCheck2 size={16} /> Review applications
-            </Button> : undefined
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              <Button onClick={() => onNavigate("team_work")}>
+                <BriefcaseBusiness size={16} /> Assign work
+              </Button>
+              {user.role === "ceo" && (
+                <Button variant="secondary" onClick={() => onNavigate("applications")}>
+                  <FileCheck2 size={16} /> Review applications
+                </Button>
+              )}
+            </div>
           }
         />
         {!data?.emailConfigured && (
@@ -631,7 +645,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             </span>
           </div>
         )}
-        <div className="stats-grid">
+        <div className="stats-grid stats-five">
           <StatCard
             label="Active people"
             value={data?.employees ?? 0}
@@ -645,6 +659,14 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             detail="Recorded check-ins"
             icon={<Activity size={20} />}
             tone="tone-green"
+          />
+          <StatCard
+            label="Late arrivals"
+            value={lateArrivals.length}
+            detail={`After ${scheduledStartLabel} · Click to view`}
+            icon={<Clock3 size={20} />}
+            tone="tone-rose"
+            onClick={() => setLateModalOpen(true)}
           />
           <StatCard
             label="Pending applications"
@@ -783,6 +805,19 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             </button>
           </div>
         )}
+        <LateArrivalsDialog
+          open={lateModalOpen}
+          lateArrivals={lateArrivals}
+          scheduledStart={scheduledStart}
+          timezone={companyTimezone}
+          today={data?.today}
+          onClose={() => setLateModalOpen(false)}
+          onSelectEmployee={(employeeId) => {
+            setLateModalOpen(false);
+            setSelectedEmployeeId(employeeId);
+            setEmployeeDetailOpen(true);
+          }}
+        />
         {employeeDetailOpen && selectedEmployeeId && (
           <EmployeeAttendanceDetail
             employeeId={selectedEmployeeId}

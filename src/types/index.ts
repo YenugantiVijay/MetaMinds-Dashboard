@@ -154,9 +154,27 @@ export type Leave = {
   createdAt: string;
 };
 
+export type LateArrival = {
+  id: number;
+  name: string;
+  employeeId: string;
+  role: string;
+  employmentType: EmploymentType;
+  position?: string | null;
+  department?: string | null;
+  team?: string | null;
+  photoUrl?: string | null;
+  checkIn: string;
+  checkOut?: string | null;
+  workedMinutes?: number | null;
+  lateMinutes: number;
+  scheduledStart: string;
+};
+
 export type Dashboard = {
   role: string;
   today: string;
+  scheduledStart?: string;
   settings: Record<string, string>;
   emailConfigured?: boolean;
   employees?: number;
@@ -183,6 +201,7 @@ export type Dashboard = {
     todayBreakMinutes?: number | null;
   }>;
   present?: number;
+  lateArrivals?: LateArrival[];
   pendingApplications?: number;
   attendanceExceptions?: number;
   teamMembers?: number;
@@ -224,18 +243,29 @@ export type PolicyResponse = {
   absenceWarningHours: number;
 };
 
-export type Section = "profile" | "overview" | "intelligence" | "team_work" | "applications" | "employees" | "attendance" | "leave" | "payroll" | "settings" | "audit";
+export type Section =
+  | "profile"
+  | "overview"
+  // | "intelligence" // Temporarily disabled across all portals
+  | "team_work"
+  | "applications"
+  | "employees"
+  | "attendance"
+  | "leave"
+  // | "payroll" // Temporarily disabled
+  | "settings"
+  | "audit";
 
 export const sectionTitles: Record<Section, string> = {
   overview: "Overview",
-  intelligence: "People Intelligence",
+  // intelligence: "People Intelligence",
   team_work: "Team Work",
   profile: "My Profile",
   applications: "Applications",
   employees: "People directory",
   attendance: "Attendance",
   leave: "Leave management",
-  payroll: "Payroll",
+  // payroll: "Payroll",
   settings: "Company settings",
   audit: "Audit log",
 };

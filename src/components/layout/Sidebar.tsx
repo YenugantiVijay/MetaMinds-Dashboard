@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
 import {
   CalendarDays,
-  BrainCircuit,
+  // BrainCircuit,
   ClipboardList,
   CircleHelp,
   Clock3,
   FileCheck2,
-  FileText,
+  // FileText,
   LayoutDashboard,
   LogOut,
   PanelLeftClose,
@@ -46,8 +46,8 @@ export function Sidebar({
 }: SidebarProps) {
   const items: Array<{ id: Section; label: string; icon: ReactNode; roles: User["role"][] }> = [
     { id: "overview", label: "Overview", icon: <LayoutDashboard size={20} />, roles: ["ceo", "hr", "team_lead", "employee"] },
-    { id: "intelligence", label: "People Intelligence", icon: <BrainCircuit size={20} />, roles: ["ceo", "hr", "team_lead", "employee"] },
-    { id: "team_work", label: "Team Work", icon: <ClipboardList size={20} />, roles: ["ceo", "team_lead", "employee"] },
+    // { id: "intelligence", label: "People Intelligence", icon: <BrainCircuit size={20} />, roles: ["ceo", "hr", "team_lead", "employee"] },
+    { id: "team_work", label: "Team Work", icon: <ClipboardList size={20} />, roles: ["ceo", "hr", "team_lead", "employee"] },
     { id: "applications", label: "Applications", icon: <FileCheck2 size={20} />, roles: ["ceo"] },
     {
       id: "employees",
@@ -57,7 +57,7 @@ export function Sidebar({
     },
     { id: "attendance", label: "Attendance", icon: <Clock3 size={20} />, roles: ["ceo", "hr", "team_lead", "employee"] },
     { id: "leave", label: "Leave & Calendar", icon: <CalendarDays size={20} />, roles: ["ceo", "team_lead", "employee"] },
-    { id: "payroll", label: "Payroll", icon: <FileText size={20} />, roles: ["ceo"] },
+    // { id: "payroll", label: "Payroll", icon: <FileText size={20} />, roles: ["ceo"] },
   ];
 
   return (
