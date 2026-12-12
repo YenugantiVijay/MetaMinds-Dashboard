@@ -77,28 +77,83 @@ export async function checkPortAvailability(port, hosts) {
   return { free: true };
 }
 
+function collectPosixDescendants(rootPid, runSync = spawnSync) {
+  const ps = runSync("ps", ["-eo", "pid=,ppid="], {
+    encoding: "utf8",
+    timeout: 3000,
+  });
+  if (ps.error || ps.status !== 0 || !ps.stdout) return [];
+
+  const childrenByParent = new Map();
+  for (const rawLine of ps.stdout.split(/\r?\n/)) {
+    const match = rawLine.trim().match(/^(\d+)\s+(\d+)$/);
+    if (!match) continue;
+    const childPid = Number(match[1]);
+    const parentPid = Number(match[2]);
+    if (!Number.isInteger(childPid) || childPid <= 1) continue;
+    let children = childrenByParent.get(parentPid);
+    if (!children) {
+      children = [];
+      childrenByParent.set(parentPid, children);
+    }
+    children.push(childPid);
+  }
+
+  const descendants = [];
+  const seen = new Set([rootPid]);
+  const queue = [rootPid];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    for (const childPid of childrenByParent.get(current) ?? []) {
+      if (seen.has(childPid) || childPid === process.pid) continue;
+      seen.add(childPid);
+      descendants.push(childPid);
+      queue.push(childPid);
+    }
+  }
+  return descendants;
+}
+
 /**
  * Terminate a child process and all of its descendants cleanly across platforms.
  */
-export function killProcessTree(target, platform = process.platform) {
+export function killProcessTree(
+  target,
+  platform = process.platform,
+  { runSync = spawnSync, sendSignal = process.kill } = {},
+) {
   const pid = typeof target === "number" ? target : target?.pid;
   if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
   if (platform === "win32") {
-    const result = spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+    const result = runSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
       stdio: "ignore",
       windowsHide: true,
     });
     if (!result.error && result.status === 0) return true;
   }
+
+  const descendants = platform === "win32" ? [] : collectPosixDescendants(pid, runSync);
+  let killed = false;
   try {
     if (typeof target === "object" && typeof target?.kill === "function") {
-      return target.kill("SIGTERM");
+      killed = Boolean(target.kill("SIGTERM"));
+    } else {
+      sendSignal(pid, "SIGTERM");
+      killed = true;
     }
-    process.kill(pid, "SIGTERM");
-    return true;
   } catch {
-    return false;
+    // Root may have already exited while descendants remain.
   }
+
+  for (const childPid of descendants.reverse()) {
+    try {
+      sendSignal(childPid, "SIGTERM");
+      killed = true;
+    } catch {
+      // Descendant already exited.
+    }
+  }
+  return killed;
 }
 
 /**
@@ -274,13 +329,21 @@ export function inspectSystemListeners(targetPorts, platform = process.platform)
     : inspectPosixSystemListeners(targetPorts);
 }
 
+function resolveRepoRootPath(repoRoot) {
+  if (typeof repoRoot === "string") {
+    if (/^[A-Za-z]:[\\/]/.test(repoRoot)) return path.win32.normalize(repoRoot);
+    if (repoRoot.startsWith("/")) return path.posix.normalize(repoRoot);
+  }
+  return path.resolve(repoRoot);
+}
+
 /**
  * Classify listeners holding conflicted ports into orphaned MetaMinds processes,
  * active MetaMinds instances, or unrelated external processes.
  */
 export function analyzePortConflictOwners({ listeners, processes, repoRoot, apiPort }) {
   const processMap = new Map(processes.map((proc) => [proc.pid, proc]));
-  const normalizedRepo = normalizeForMatch(path.resolve(repoRoot));
+  const normalizedRepo = normalizeForMatch(resolveRepoRootPath(repoRoot));
 
   const walkAncestors = (startPid) => {
     const chain = [];
