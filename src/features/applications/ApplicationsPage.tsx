@@ -71,6 +71,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   const [inspectingDoc, setInspectingDoc] = useState<DecryptedDoc | null>(null);
   const [loadingDocType, setLoadingDocType] = useState<ApplicationDocumentType | null>(null);
   const [reason, setReason] = useState("");
+  const [customEmployeeId, setCustomEmployeeId] = useState("");
   const [busy, setBusy] = useState(false);
   const [invitations, setInvitations] = useState<Array<{
     id: number; email: string; fullName: string; expiresAt: string; status: string;
@@ -91,6 +92,11 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
   useEffect(() => () => {
     if (inspectingDoc?.isBlob) URL.revokeObjectURL(inspectingDoc.previewUrl);
   }, [inspectingDoc]);
+
+  useEffect(() => {
+    setCustomEmployeeId("");
+    setReason("");
+  }, [selected?.id]);
 
   const loadInvitations = useCallback(async () => {
     try {
@@ -149,12 +155,20 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
 
   async function decide(decision: "approve" | "reject") {
     if (!selected) return;
+    const manualEmployeeId = customEmployeeId.trim().toUpperCase();
+    if (decision === "approve" && manualEmployeeId && !/^[A-Z0-9][A-Z0-9_-]{1,22}[A-Z0-9]$/.test(manualEmployeeId)) {
+      notify("Employee ID must be 3 to 24 characters using letters, numbers, hyphens, or underscores.", "error");
+      return;
+    }
     setBusy(true);
     try {
       if (decision === "approve") {
         const result = await api<{ employeeId: string; emailQueued: boolean; activationUrl?: string }>(
           `/api/applications/${selected.id}/approve`,
-          { method: "POST", body: JSON.stringify({}) }
+          {
+            method: "POST",
+            body: JSON.stringify(manualEmployeeId ? { employeeId: manualEmployeeId } : {}),
+          }
         );
         setSelected({
           ...selected,
@@ -180,6 +194,7 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
         );
       }
       setReason("");
+      setCustomEmployeeId("");
       await reload();
     } catch (error) {
       notify(error instanceof Error ? error.message : "Unable to update application.", "error");
@@ -241,6 +256,26 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
       await loadInvitations();
     } catch (error) {
       notify(error instanceof Error ? error.message : "Unable to revoke this invitation.", "error");
+    }
+  }
+
+  async function resendInvitation(id: number) {
+    try {
+      const result = await api<{ invitationUrl: string; emailQueued: boolean; emailError?: string }>(
+        `/api/application-invitations/${id}/resend`,
+        { method: "POST", body: JSON.stringify({}) },
+      );
+      setCreatedInvite(result);
+      setInviteOpen(true);
+      notify(
+        result.emailQueued
+          ? "Invitation link refreshed and email sent."
+          : result.emailError || "Invitation refreshed, but SMTP delivery failed. Copy the link instead.",
+        result.emailQueued ? "success" : "error",
+      );
+      await loadInvitations();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Unable to resend this invitation.", "error");
     }
   }
 
@@ -371,7 +406,18 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
                     <td>{row.email}</td>
                     <td>{formatDate(row.expiresAt)}</td>
                     <td><StatusPill status={row.status} /></td>
-                    <td>{row.status === "active" && <button className="inline-link" onClick={() => void revokeInvitation(row.id)}>Revoke</button>}</td>
+                    <td>
+                      {row.status === "active" && (
+                        <div className="hub-save-actions">
+                          <button type="button" className="inline-link" onClick={() => void resendInvitation(row.id)}>
+                            Resend email
+                          </button>
+                          <button type="button" className="inline-link" onClick={() => void revokeInvitation(row.id)}>
+                            Revoke
+                          </button>
+                        </div>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -646,6 +692,20 @@ export function ApplicationsPage({ notify }: ApplicationsPageProps) {
 
             {selected.status === "pending" && (
               <div className="modal-footer">
+                <label className="full-width">
+                  <span>Custom Employee ID (optional — leave blank to auto-generate)</span>
+                  <input
+                    type="text"
+                    maxLength={24}
+                    value={customEmployeeId}
+                    onChange={(event) => setCustomEmployeeId(event.target.value.toUpperCase())}
+                    placeholder="e.g. MM-2026-0105 (blank = auto-generated)"
+                    autoComplete="off"
+                  />
+                  <small className="modal-field-hint">
+                    3–24 characters using letters, numbers, hyphens, or underscores. Leave blank to auto-assign MM-YYYY-NNNN.
+                  </small>
+                </label>
                 <label className="full-width">
                   <span>If rejecting, record a reason</span>
                   <textarea

@@ -339,9 +339,82 @@ function queueEmail(recipient, subject, text, html) {
   return queueEmailMessage(recipient, subject, text, html) !== null;
 }
 
+function classifySmtpFailure(error) {
+  const rawCode = error && typeof error === "object" && typeof error.code === "string"
+    ? error.code
+    : "SMTP_DELIVERY_FAILED";
+  const safeCode = /^[A-Z0-9_]+$/.test(rawCode) ? rawCode : "SMTP_DELIVERY_FAILED";
+  const responseCode = error && typeof error === "object" && typeof error.responseCode === "number"
+    ? error.responseCode
+    : null;
+  if (safeCode === "EAUTH" || responseCode === 535) {
+    return {
+      safeCode,
+      userMessage: "SMTP authentication failed (EAUTH). For Gmail, use smtp.gmail.com, port 465 with SMTP_SECURE=true, and a Google App Password in SMTP_PASSWORD.",
+    };
+  }
+  if (["ECONNECTION", "ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND", "ESOCKET"].includes(safeCode)) {
+    return {
+      safeCode,
+      userMessage: `Could not connect to SMTP server (${safeCode}). Check SMTP_HOST, SMTP_PORT, SMTP_SECURE, and network connectivity.`,
+    };
+  }
+  return {
+    safeCode,
+    userMessage: `SMTP delivery failed (${safeCode}).`,
+  };
+}
+
 function smtpTransport() {
   const configuration = smtpConfiguration();
   return configuration.configured ? nodemailer.createTransport(configuration.transport) : null;
+}
+
+async function deliverOutboxMessage(message, transport, fromAddress) {
+  const claimed = db.prepare("UPDATE email_outbox SET status = 'sending', attempts = attempts + 1 WHERE id = ? AND status = 'pending'").run(message.id);
+  if (claimed.changes !== 1) return false;
+  let payload;
+  try {
+    payload = decryptPayload(message.encrypted_payload);
+  } catch (error) {
+    db.prepare("UPDATE email_outbox SET status = 'pending', last_error = ? WHERE id = ?")
+      .run(`Outbox payload could not be decrypted (${error.code ?? "DECRYPTION_FAILED"})`, message.id);
+    return false;
+  }
+  try {
+    await transport.sendMail({
+      from: fromAddress,
+      to: message.recipient,
+      subject: message.subject,
+      text: payload.text,
+      ...(payload.html ? { html: payload.html } : {}),
+    });
+    db.prepare("UPDATE email_outbox SET status = 'sent', sent_at = ?, last_error = NULL WHERE id = ?").run(timestamp(), message.id);
+    return true;
+  } catch (error) {
+    const { userMessage } = classifySmtpFailure(error);
+    db.prepare("UPDATE email_outbox SET status = CASE WHEN attempts >= 8 THEN 'failed' ELSE 'pending' END, last_error = ? WHERE id = ?")
+      .run(userMessage, message.id);
+    return false;
+  }
+}
+
+async function deliverOutboxMessageById(messageId) {
+  if (!messageId) return false;
+  const configuration = smtpConfiguration();
+  if (!configuration.configured) return false;
+  const message = db.prepare("SELECT * FROM email_outbox WHERE id = ? AND status = 'pending' AND attempts < 8").get(messageId);
+  if (!message) return false;
+  const transport = nodemailer.createTransport(configuration.transport);
+  try {
+    return await deliverOutboxMessage(message, transport, configuration.from);
+  } finally {
+    try {
+      transport.close?.();
+    } catch (error) {
+      console.error("SMTP transport close failed", { error: error.code ?? "SMTP_CLOSE_FAILED" });
+    }
+  }
 }
 
 async function drainOutbox() {
@@ -349,36 +422,14 @@ async function drainOutbox() {
   drainingOutbox = true;
   let transport = null;
   try {
-    transport = smtpTransport();
-    if (!transport) return;
-    const messages = db.prepare("SELECT * FROM email_outbox WHERE status = 'pending' AND attempts < 8 ORDER BY id LIMIT 5").all();
-    for (const message of messages) {
-      const claimed = db.prepare("UPDATE email_outbox SET status = 'sending', attempts = attempts + 1 WHERE id = ? AND status = 'pending'").run(message.id);
-      if (claimed.changes !== 1) continue;
-      let payload;
-      try {
-        payload = decryptPayload(message.encrypted_payload);
-      } catch (error) {
-        db.prepare("UPDATE email_outbox SET status = 'pending', last_error = ? WHERE id = ?")
-          .run(`Outbox payload could not be decrypted (${error.code ?? "DECRYPTION_FAILED"})`, message.id);
-        continue;
-      }
-      try {
-        await transport.sendMail({
-          from: smtpConfiguration().from,
-          to: message.recipient,
-          subject: message.subject,
-          text: payload.text,
-          ...(payload.html ? { html: payload.html } : {}),
-        });
-        db.prepare("UPDATE email_outbox SET status = 'sent', sent_at = ?, last_error = NULL WHERE id = ?").run(timestamp(), message.id);
-      } catch (error) {
-        const code = error && typeof error === "object" && typeof error.code === "string"
-          ? error.code
-          : "SMTP_DELIVERY_FAILED";
-        const safeCode = /^[A-Z0-9_]+$/.test(code) ? code : "SMTP_DELIVERY_FAILED";
-        db.prepare("UPDATE email_outbox SET status = CASE WHEN attempts >= 8 THEN 'failed' ELSE 'pending' END, last_error = ? WHERE id = ?")
-          .run(`SMTP delivery failed (${safeCode})`, message.id);
+    const configuration = smtpConfiguration();
+    if (!configuration.configured) return;
+    transport = nodemailer.createTransport(configuration.transport);
+    for (let pass = 0; pass < 10; pass += 1) {
+      const messages = db.prepare("SELECT * FROM email_outbox WHERE status = 'pending' AND attempts < 8 ORDER BY id LIMIT 10").all();
+      if (!messages.length) break;
+      for (const message of messages) {
+        await deliverOutboxMessage(message, transport, configuration.from);
       }
     }
   } catch (error) {
@@ -1049,9 +1100,9 @@ async function createApplicationInvitation(body, context) {
   let emailQueued = false;
   let emailError = "";
   if (created.emailMessageId) {
-    await drainOutbox();
+    emailQueued = await deliverOutboxMessageById(created.emailMessageId);
     const message = db.prepare("SELECT status, last_error FROM email_outbox WHERE id = ?").get(created.emailMessageId);
-    emailQueued = message?.status === "sent";
+    emailQueued = emailQueued || message?.status === "sent";
     if (!emailQueued) {
       emailError = message?.last_error
         || (message?.status === "pending" ? "Email is queued but delivery is still pending." : "SMTP delivery failed.");
@@ -1061,6 +1112,50 @@ async function createApplicationInvitation(body, context) {
   }
   const { emailMessageId, ...response } = created;
   return { status: 201, body: { ...response, emailQueued, emailError } };
+}
+
+async function resendApplicationInvitation(invitationId, context) {
+  const user = requireUser(context);
+  requireRole(user, "ceo");
+  rateLimit(context.req, `application-invites:${user.user_id}`, 30, 60 * 60 * 1000);
+  const rawToken = randomBytes(32).toString("base64url");
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const inviteUrl = `${appUrl.origin}/?invite=${encodeURIComponent(rawToken)}`;
+  const expiryLabel = new Intl.DateTimeFormat("en", {
+    dateStyle: "medium", timeStyle: "short", timeZone: process.env.COMPANY_TIMEZONE || "Asia/Kolkata",
+  }).format(new Date(expiresAt));
+
+  const updated = withTransaction(() => {
+    const existing = db.prepare(`
+      SELECT id, email, full_name AS fullName
+      FROM application_invitations
+      WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL
+    `).get(invitationId);
+    if (!existing) fail(404, "Active invitation not found or it has already been used or revoked.");
+    db.prepare(`
+      UPDATE application_invitations SET token_hash = ?, expires_at = ?
+      WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL
+    `).run(hash(rawToken), expiresAt, invitationId);
+    const emailContent = applicationInviteEmail({ name: existing.fullName, inviteUrl, expiresAt: expiryLabel });
+    const emailMessageId = queueEmailMessage(existing.email, emailContent.subject, emailContent.text, emailContent.html);
+    audit(user.user_id, "application.invitation_resent", "application_invitation", invitationId);
+    return { id: existing.id, email: existing.email, fullName: existing.fullName, expiresAt, emailMessageId, invitationUrl: inviteUrl };
+  });
+
+  let emailQueued = false;
+  let emailError = "";
+  if (updated.emailMessageId) {
+    emailQueued = await deliverOutboxMessageById(updated.emailMessageId);
+    const message = db.prepare("SELECT status, last_error FROM email_outbox WHERE id = ?").get(updated.emailMessageId);
+    emailQueued = emailQueued || message?.status === "sent";
+    if (!emailQueued) {
+      emailError = message?.last_error || "SMTP delivery failed.";
+    }
+  } else {
+    emailError = smtpConfiguration().message;
+  }
+  const { emailMessageId, ...response } = updated;
+  return { status: 200, body: { ...response, emailQueued, emailError } };
 }
 
 async function sendApplicationOtp(body, context) {
@@ -1078,7 +1173,7 @@ async function sendApplicationOtp(body, context) {
     LIMIT 1
   `).get(contact, contact);
   if (existing) fail(409, "An account or pending application already uses that email address.");
-  rateLimit(context.req, `application-otp:email:${hash(contact)}`, 3, 60 * 60 * 1000);
+  rateLimit(context.req, `application-otp:email:${hash(contact)}`, 5, 60 * 60 * 1000);
   const code = createApplicationOtp();
   const codeHash = hash(`${sessionHash}:email:${code}`);
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
@@ -1092,8 +1187,15 @@ async function sendApplicationOtp(body, context) {
         ...applicationOtpEmail({ name: verification.full_name, code, expiryMinutes: 10 }),
       });
     } catch (error) {
-      console.error("Application email OTP delivery failed", { error: error.code ?? "SMTP_DELIVERY_FAILED" });
-      fail(502, "The email verification code could not be delivered. Check the email address or try again later.");
+      const { safeCode, userMessage } = classifySmtpFailure(error);
+      console.error("Application email OTP delivery failed", { error: safeCode });
+      fail(502, `The email verification code could not be delivered. ${userMessage}`);
+    } finally {
+      try {
+        transport.close?.();
+      } catch (closeError) {
+        console.error("SMTP transport close failed", { error: closeError?.code ?? "SMTP_CLOSE_FAILED" });
+      }
     }
   }
   db.prepare("UPDATE application_verifications SET email = ?, email_code_hash = ?, email_expires_at = ?, email_verified_at = NULL, email_attempts = 0 WHERE session_hash = ?")
@@ -1286,17 +1388,18 @@ function createApplication(body, context) {
   });
 }
 
-function approveApplication(user, applicationId) {
+function approveApplication(user, applicationId, requestedEmployeeId) {
   requireRole(user, "ceo");
+  const normalizedRequestedId = typeof requestedEmployeeId === "string" ? requestedEmployeeId.trim().toUpperCase() : "";
+  if (normalizedRequestedId && !/^[A-Z0-9][A-Z0-9_-]{1,22}[A-Z0-9]$/.test(normalizedRequestedId)) {
+    fail(400, "Employee ID must be 3 to 24 characters using letters, numbers, hyphens, or underscores.");
+  }
+
   return withTransaction(() => {
     const application = db.prepare("SELECT * FROM employee_applications WHERE id = ?").get(applicationId);
     if (!application) fail(404, "Application not found.");
     if (application.status !== "pending") fail(409, "This application has already been reviewed.");
 
-    const currentYear = Number(currentDateInZone().slice(0, 4));
-    const existingIds = new Set(db.prepare("SELECT employee_id FROM employees WHERE employee_id LIKE ?")
-      .all(`MM-${currentYear}-%`).map((row) => row.employee_id));
-    const employeeId = makeAvailableCompanyEmployeeId(currentYear, existingIds);
     let departmentId = null;
     if (application.department) {
       db.prepare("INSERT OR IGNORE INTO departments(name) VALUES (?)").run(application.department);
@@ -1319,8 +1422,24 @@ function approveApplication(user, applicationId) {
       userRowId = Number(userResult.lastInsertRowid);
     }
 
+    let employeeId;
+    if (normalizedRequestedId) {
+      const conflict = db
+        .prepare("SELECT id, user_id, full_name FROM employees WHERE UPPER(employee_id) = ?")
+        .get(normalizedRequestedId);
+      if (conflict && conflict.user_id !== userRowId) {
+        fail(409, `Employee ID "${normalizedRequestedId}" is already assigned to ${conflict.full_name}.`);
+      }
+      employeeId = normalizedRequestedId;
+    } else {
+      const currentYear = Number(currentDateInZone().slice(0, 4));
+      const existingIds = new Set(db.prepare("SELECT employee_id FROM employees WHERE employee_id LIKE ?")
+        .all(`MM-${currentYear}-%`).map((row) => row.employee_id));
+      employeeId = makeAvailableCompanyEmployeeId(currentYear, existingIds);
+    }
+
     let employeeRowId;
-    const existingEmp = db.prepare("SELECT id FROM employees WHERE user_id = ? OR employee_id = ?").get(userRowId, employeeId);
+    const existingEmp = db.prepare("SELECT id FROM employees WHERE user_id = ?").get(userRowId);
     if (existingEmp) {
       db.prepare(`
         UPDATE employees SET employee_id = ?, full_name = ?, employment_type = ?, position = ?, department_id = ?, proposed_joining_date = ?, photo_url = ?
@@ -1819,6 +1938,11 @@ async function route(req, res, context, body, url) {
   if (method === "POST" && path === "/api/application-invitations") {
     return createApplicationInvitation(body, context);
   }
+  const invitationResendMatch = path.match(/^\/api\/application-invitations\/(\d+)\/resend$/);
+  if (method === "POST" && invitationResendMatch) {
+    const invitationId = requiredPositiveInteger(invitationResendMatch[1], "Invitation ID");
+    return await resendApplicationInvitation(invitationId, context);
+  }
   const invitationRevokeMatch = path.match(/^\/api\/application-invitations\/(\d+)\/revoke$/);
   if (method === "POST" && invitationRevokeMatch) {
     const user = requireUser(context);
@@ -2032,7 +2156,7 @@ async function route(req, res, context, body, url) {
     const user = requireUser(context);
     const id = requiredPositiveInteger(applicationAction[1], "Application ID");
     if (applicationAction[2] === "approve") {
-      const result = approveApplication(user, id);
+      const result = approveApplication(user, id, body.employeeId);
       void drainOutbox();
       return { status: 200, body: result };
     }
@@ -3206,8 +3330,45 @@ async function route(req, res, context, body, url) {
     const mailConfiguration = smtpConfiguration();
     if (!mailConfiguration.configured) fail(503, mailConfiguration.message);
     const result = db.prepare("UPDATE email_outbox SET status = 'pending', attempts = 0, last_error = NULL WHERE status = 'failed'").run();
+    await drainOutbox();
     audit(user.user_id, "email.failed_messages_retried", "email_outbox", result.changes);
-    return { status: 200, body: { queued: result.changes } };
+    const pendingEmails = db.prepare("SELECT COUNT(*) AS count FROM email_outbox WHERE status IN ('pending', 'sending')").get().count;
+    const failedEmails = db.prepare("SELECT COUNT(*) AS count FROM email_outbox WHERE status = 'failed'").get().count;
+    return { status: 200, body: { queued: result.changes, pendingEmails, failedEmails } };
+  }
+  if (method === "POST" && path === "/api/settings/email/test") {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const mailConfiguration = smtpConfiguration();
+    if (!mailConfiguration.configured) fail(503, mailConfiguration.message);
+    const targetRecipient = typeof body.recipient === "string" && body.recipient.trim()
+      ? getVerifiedEmail(body.recipient)
+      : user.email;
+    const transport = nodemailer.createTransport(mailConfiguration.transport);
+    try {
+      await transport.verify();
+      await transport.sendMail({
+        from: mailConfiguration.from,
+        to: targetRecipient,
+        subject: "MetaMinds Pvt. Ltd. | SMTP Test Email",
+        text: `This is a live SMTP verification message from MetaMinds People Portal (${appUrl.origin}). Registration invitations, email verification codes, approval notifications, and password resets are ready to send.`,
+      });
+      audit(user.user_id, "email.test_sent", "email_outbox", user.user_id);
+      return {
+        status: 200,
+        body: { ok: true, recipient: targetRecipient, message: `Test email sent successfully to ${targetRecipient}.` },
+      };
+    } catch (error) {
+      const { safeCode, userMessage } = classifySmtpFailure(error);
+      console.error("SMTP test delivery failed", { error: safeCode });
+      fail(502, userMessage);
+    } finally {
+      try {
+        transport.close?.();
+      } catch (closeError) {
+        console.error("SMTP transport close failed", { error: closeError?.code ?? "SMTP_CLOSE_FAILED" });
+      }
+    }
   }
   /* Payroll endpoints temporarily commented out
   if (path === "/api/payroll" || path === "/api/payroll/runs/generate" || path === "/api/payroll/runs/disburse") {

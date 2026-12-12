@@ -1,6 +1,19 @@
-import { useId, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useState, type KeyboardEvent } from "react";
+import { CustomDatePicker } from "./components/ui/CustomDatePicker";
+import { durationLabel, formatTime } from "./services/api";
 
 export type PeriodType = "daily" | "weekly" | "monthly";
+
+export type WorkHoursDateDetail = {
+  date: string;
+  fullLabel: string;
+  checkIn?: string | null;
+  checkOut?: string | null;
+  workedMinutes?: number | null;
+  breakMinutes?: number;
+  statusLabel: string;
+  tone?: "success" | "warning" | "muted" | "info";
+};
 
 export type WorkHoursItem = {
   id: string;
@@ -25,6 +38,11 @@ export type WorkHoursLollipopChartProps = {
   period?: PeriodType;
   onPeriodChange?: (period: PeriodType) => void;
   data?: WorkHoursItem[];
+  selectedDate?: string;
+  onSelectDate?: (date: string) => void;
+  maxDate?: string;
+  dateDetail?: WorkHoursDateDetail | null;
+  timezone?: string;
   className?: string;
 };
 
@@ -39,6 +57,11 @@ export function WorkHoursLollipopChart({
   period: externalPeriod,
   onPeriodChange,
   data,
+  selectedDate,
+  onSelectDate,
+  maxDate,
+  dateDetail,
+  timezone,
   className = "",
 }: WorkHoursLollipopChartProps) {
   const chartId = useId().replace(/:/g, "_");
@@ -65,6 +88,10 @@ export function WorkHoursLollipopChart({
   }, [data]);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedId(selectedDate ? selectedDate : null);
+  }, [selectedDate]);
 
   // Automatically select the active item: prefer isToday, then last item with recorded work, then last item
   const activeSelectedId = useMemo(() => {
@@ -235,18 +262,44 @@ export function WorkHoursLollipopChart({
             </p>
           )}
         </div>
-        <div className="chart-periods" role="group" aria-label="Work-hours chart period">
-          {(["daily", "weekly", "monthly"] as const).map((p) => (
-            <button
-              key={p}
-              type="button"
-              className={currentPeriod === p ? "period-active" : ""}
-              aria-pressed={currentPeriod === p}
-              onClick={() => handlePeriodSwitch(p)}
-            >
-              {p.charAt(0).toUpperCase() + p.slice(1)}
-            </button>
-          ))}
+        <div className="chart-controls-right">
+          {onSelectDate && (
+            <div className="chart-date-control">
+              <CustomDatePicker
+                value={selectedDate || ""}
+                onChange={onSelectDate}
+                maxDate={maxDate}
+                todayDate={maxDate}
+                placeholder="Check date"
+                align="right"
+                compact
+                ariaLabel="Check attendance for date"
+              />
+              {selectedDate && selectedDate !== maxDate && (
+                <button
+                  type="button"
+                  className="chart-date-reset"
+                  onClick={() => onSelectDate("")}
+                  title="Return to latest attendance window"
+                >
+                  Today
+                </button>
+              )}
+            </div>
+          )}
+          <div className="chart-periods" role="group" aria-label="Work-hours chart period">
+            {(["daily", "weekly", "monthly"] as const).map((p) => (
+              <button
+                key={p}
+                type="button"
+                className={currentPeriod === p ? "period-active" : ""}
+                aria-pressed={currentPeriod === p}
+                onClick={() => handlePeriodSwitch(p)}
+              >
+                {p.charAt(0).toUpperCase() + p.slice(1)}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -608,6 +661,39 @@ export function WorkHoursLollipopChart({
           </svg>
         )}
       </div>
+
+      {dateDetail && (
+        <div className="chart-date-lookup-bar" aria-label={`Attendance summary for ${dateDetail.fullLabel}`}>
+          <div className="chart-date-lookup-head">
+            <strong>{dateDetail.fullLabel}</strong>
+            <span className={`chart-date-status-badge is-${dateDetail.tone || "muted"}`}>
+              {dateDetail.statusLabel}
+            </span>
+          </div>
+          <div className="chart-date-lookup-metrics">
+            <span>
+              <small>Check in</small>
+              <strong>{dateDetail.checkIn ? formatTime(dateDetail.checkIn, timezone) : "—"}</strong>
+            </span>
+            <span>
+              <small>Check out</small>
+              <strong>{dateDetail.checkOut ? formatTime(dateDetail.checkOut, timezone) : "—"}</strong>
+            </span>
+            <span>
+              <small>Breaks</small>
+              <strong>{dateDetail.breakMinutes ? durationLabel(dateDetail.breakMinutes) : "0m"}</strong>
+            </span>
+            <span>
+              <small>Worked</small>
+              <strong>
+                {dateDetail.workedMinutes !== null && dateDetail.workedMinutes !== undefined
+                  ? formatDurationHoursMins(dateDetail.workedMinutes)
+                  : "—"}
+              </strong>
+            </span>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
