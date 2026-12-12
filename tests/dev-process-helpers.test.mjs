@@ -187,6 +187,25 @@ test("analyzePortConflictOwners separates active, orphaned, and external listene
   assert.equal(external.externalListeners.length, 2);
   assert.equal(external.orphanedRepoListeners.length, 0);
   assert.equal(external.activeRepoListeners.length, 0);
+
+  const posixRepoRoot = "/home/runner/work/MetaMinds-Dashboard/MetaMinds-Dashboard";
+  const posixProcesses = [
+    { pid: 100, parentPid: 1, name: "node", commandLine: "node /home/runner/work/MetaMinds-Dashboard/MetaMinds-Dashboard/dev.mjs" },
+    { pid: 101, parentPid: 100, name: "node", commandLine: "node --disable-warning=ExperimentalWarning src/server.mjs" },
+    { pid: 102, parentPid: 100, name: "node", commandLine: "node /home/runner/work/MetaMinds-Dashboard/MetaMinds-Dashboard/node_modules/vite/bin/vite.js" },
+  ];
+  const posixActive = analyzePortConflictOwners({
+    listeners: [
+      { port: 3002, pid: 101 },
+      { port: 5174, pid: 102 },
+    ],
+    processes: posixProcesses,
+    repoRoot: posixRepoRoot,
+    apiPort: 3002,
+  });
+  assert.equal(posixActive.activeRepoListeners.length, 2);
+  assert.equal(posixActive.orphanedRepoListeners.length, 0);
+  assert.equal(posixActive.externalListeners.length, 0);
 });
 
 test("killProcessTree terminates a nested grandchild process holding a TCP port", async () => {
@@ -240,6 +259,34 @@ test("killProcessTree terminates a nested grandchild process holding a TCP port"
   } finally {
     killProcessTree(parent);
   }
+});
+
+test("killProcessTree signals root and nested descendants on POSIX platforms", () => {
+  const signaled = [];
+  const psOutput = [
+    "  500   100",
+    "  501   500",
+    "  502   501",
+    "  999     1",
+  ].join("\n");
+
+  const ok = killProcessTree(500, "linux", {
+    runSync: (cmd, args) => {
+      assert.equal(cmd, "ps");
+      assert.deepEqual(args, ["-eo", "pid=,ppid="]);
+      return { status: 0, stdout: psOutput };
+    },
+    sendSignal: (pid, signal) => {
+      signaled.push({ pid, signal });
+    },
+  });
+
+  assert.equal(ok, true);
+  assert.deepEqual(signaled, [
+    { pid: 500, signal: "SIGTERM" },
+    { pid: 502, signal: "SIGTERM" },
+    { pid: 501, signal: "SIGTERM" },
+  ]);
 });
 
 async function reserveEphemeralPort(host = "127.0.0.1") {
