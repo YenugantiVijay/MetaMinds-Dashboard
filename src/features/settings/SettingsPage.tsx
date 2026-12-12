@@ -32,6 +32,8 @@ export function SettingsPage({ notify }: SettingsPageProps) {
   const [holidayName, setHolidayName] = useState("");
   const [holidayBusy, setHolidayBusy] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [emailActionBusy, setEmailActionBusy] = useState(false);
+  const [testEmailRecipient, setTestEmailRecipient] = useState("");
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -165,6 +167,42 @@ export function SettingsPage({ notify }: SettingsPageProps) {
     } catch (error) {
       notify(error instanceof Error ? error.message : "Could not correct holiday date.", "error");
     } finally { setHolidayBusy(false); }
+  }
+
+  async function sendTestEmail() {
+    setEmailActionBusy(true);
+    try {
+      const result = await api<{ message: string }>("/api/settings/email/test", {
+        method: "POST",
+        body: JSON.stringify(testEmailRecipient.trim() ? { recipient: testEmailRecipient.trim() } : {}),
+      });
+      notify(result.message);
+      await load();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Test email failed.", "error");
+    } finally {
+      setEmailActionBusy(false);
+    }
+  }
+
+  async function retryFailedEmails() {
+    setEmailActionBusy(true);
+    try {
+      const result = await api<{ queued: number; pendingEmails: number; failedEmails: number }>("/api/settings/email/retry", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      notify(
+        result.failedEmails === 0
+          ? `Retried ${result.queued} queued email(s) successfully.`
+          : `Retried ${result.queued} email(s); ${result.pendingEmails} pending, ${result.failedEmails} failed.`,
+      );
+      await load();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not retry queued emails.", "error");
+    } finally {
+      setEmailActionBusy(false);
+    }
   }
 
   const upcomingHolidays = holidays.filter((item) => !companyToday || item.holidayDate >= companyToday);
@@ -434,6 +472,38 @@ export function SettingsPage({ notify }: SettingsPageProps) {
               <span className={`status-dot ${ceoNotificationConfigured ? "dot-enabled" : ""}`} />
               <strong>{ceoNotificationConfigured ? "CEO email configured" : "CEO email not configured"}</strong>
               <small>Set CEO_NOTIFICATION_EMAIL to receive new application email alerts.</small>
+            </div>
+          </div>
+          <div className="settings-grid" style={{ marginTop: "14px" }}>
+            <label>
+              Verify live SMTP delivery
+              <input
+                type="email"
+                maxLength={254}
+                value={testEmailRecipient}
+                onChange={(event) => setTestEmailRecipient(event.target.value)}
+                placeholder="Test recipient (blank uses CEO sign-in email)"
+              />
+            </label>
+            <div className="hub-save-actions" style={{ alignItems: "flex-end", paddingBottom: "2px" }}>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={!emailConfigured || emailActionBusy}
+                onClick={() => void sendTestEmail()}
+              >
+                {emailActionBusy ? "Testing…" : "Send test email"}
+              </Button>
+              {failedEmails > 0 && (
+                <Button
+                  type="button"
+                  variant="quiet"
+                  disabled={!emailConfigured || emailActionBusy}
+                  onClick={() => void retryFailedEmails()}
+                >
+                  Retry {failedEmails} failed
+                </Button>
+              )}
             </div>
           </div>
           <p className="settings-footnote">

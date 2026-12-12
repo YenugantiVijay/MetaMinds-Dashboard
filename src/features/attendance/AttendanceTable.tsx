@@ -95,9 +95,13 @@ export function AttendanceTable({
   }
 
   return (
-    <div className="attendance-board" role="table" aria-label="Today's attendance">
+    <div
+      className={`attendance-board ${own ? "attendance-board-own" : ""}`}
+      role="table"
+      aria-label={own ? "Recent attendance" : "Today's attendance"}
+    >
       <div className="attendance-board-header" role="row">
-        <span role="columnheader">Staff member</span>
+        {!own && <span role="columnheader">Staff member</span>}
         <span role="columnheader">Date</span>
         <span role="columnheader">Shift Timeline (10a–6p)</span>
         <span role="columnheader">Check in</span>
@@ -153,19 +157,21 @@ export function AttendanceTable({
               key={`${row.employeeId || "own"}-${row.date}`}
               onClick={() => clickableId && onEmployeeClick?.(clickableId)}
             >
-              <div className="attendance-board-person" role="cell">
-                <UserAvatar
-                  user={{ name, photoUrl }}
-                  className="attendance-board-avatar"
-                />
-                <span>
-                  <strong className="emp-name-with-id">
-                    <span>{name}</span>
-                    {shortId && <span className="emp-short-id">{shortId}</span>}
-                  </strong>
-                  <small title={roleSubtitle}>{roleSubtitle}</small>
-                </span>
-              </div>
+              {!own && (
+                <div className="attendance-board-person" role="cell">
+                  <UserAvatar
+                    user={{ name, photoUrl }}
+                    className="attendance-board-avatar"
+                  />
+                  <span>
+                    <strong className="emp-name-with-id">
+                      <span>{name}</span>
+                      {shortId && <span className="emp-short-id">{shortId}</span>}
+                    </strong>
+                    <small title={roleSubtitle}>{roleSubtitle}</small>
+                  </span>
+                </div>
+              )}
               <div className="attendance-board-date" role="cell">
                 <strong>{formatDate(row.date)}</strong>
                 <small className={isLive ? "is-live-text" : ""}>{row.checkOut ? "Completed" : "In progress"}</small>

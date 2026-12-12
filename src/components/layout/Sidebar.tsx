@@ -1,7 +1,9 @@
-import type { ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import {
   CalendarDays,
   // BrainCircuit,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   CircleHelp,
   Clock3,
@@ -9,8 +11,6 @@ import {
   // FileText,
   LayoutDashboard,
   LogOut,
-  PanelLeftClose,
-  PanelLeftOpen,
   Settings,
   ShieldCheck,
   Users,
@@ -60,6 +60,19 @@ export function Sidebar({
     // { id: "payroll", label: "Payroll", icon: <FileText size={20} />, roles: ["ceo"] },
   ];
 
+  function handleSidebarKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (!onToggleCollapse) return;
+    const targetTag = (event.target as HTMLElement | null)?.tagName;
+    if (targetTag === "INPUT" || targetTag === "TEXTAREA" || targetTag === "SELECT") return;
+    if (event.key === "ArrowLeft" && !collapsed) {
+      event.preventDefault();
+      onToggleCollapse();
+    } else if (event.key === "ArrowRight" && collapsed) {
+      event.preventDefault();
+      onToggleCollapse();
+    }
+  }
+
   return (
     <>
       <button
@@ -67,24 +80,28 @@ export function Sidebar({
         aria-label="Close navigation"
         onClick={onClose}
       />
-      <aside className={`sidebar ${open ? "sidebar-open" : ""} ${collapsed ? "sidebar-collapsed" : ""}`}>
+      <aside
+        className={`sidebar ${open ? "sidebar-open" : ""} ${collapsed ? "sidebar-collapsed" : ""}`}
+        onKeyDown={handleSidebarKeyDown}
+      >
         <div className="sidebar-top">
           <BrandMark />
-          {onToggleCollapse && (
-            <button
-              type="button"
-              className="icon-button sidebar-collapse-btn"
-              onClick={onToggleCollapse}
-              aria-label={collapsed ? "Extend sidebar" : "Collapse sidebar"}
-              title={collapsed ? "Extend sidebar" : "Collapse sidebar"}
-            >
-              {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
-            </button>
-          )}
           <button className="icon-button mobile-close" onClick={onClose} aria-label="Close navigation">
             <X size={20} />
           </button>
         </div>
+        {onToggleCollapse && (
+          <button
+            type="button"
+            className="sidebar-collapse-btn"
+            onClick={onToggleCollapse}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? "Expand sidebar (Right arrow)" : "Collapse sidebar (Left arrow)"}
+            title={collapsed ? "Expand sidebar (→)" : "Collapse sidebar (←)"}
+          >
+            {collapsed ? <ChevronRight size={15} strokeWidth={2.3} /> : <ChevronLeft size={15} strokeWidth={2.3} />}
+          </button>
+        )}
         <div className="sidebar-scroll">
           <nav className="side-nav" aria-label="Main navigation">
             <span className="nav-caption">WORKSPACE</span>

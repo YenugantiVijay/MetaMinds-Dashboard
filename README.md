@@ -63,7 +63,6 @@ The local demo accounts live in the separate `.meta-minds-demo` database and are
 | CEO | `ceo@demo.local` | `CeoDemo@1234` |
 | Team Lead | `MM-2026-9001` or `lead@demo.local` | `LeadDemo@1234` |
 | Team Lead 2 | `MM-2026-9003` or `lead2@demo.local` | `LeadTwoDemo@1234` |
-| Employee | `MM-2026-9002` or `employee@demo.local` | `EmployeeDemo@1234` |
 
 Sign in separately with each account to see the role-specific portal. If SMTP is not configured, invitation registration uses a local demo verification code displayed in the page after you select **Send verification code**; no email is sent. This bypass is enabled only by the loopback-only demo launcher. These simple credentials work only in the isolated local demo database; they are never seeded into the normal or production database. Do not deploy this local demo database. `npm run demo` remains an alias for the same launcher.
 
