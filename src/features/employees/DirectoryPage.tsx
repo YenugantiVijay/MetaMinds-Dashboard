@@ -106,7 +106,7 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
     event.preventDefault();
     setAssigningAccess(true);
     try {
-      await api("/api/teams/assign", {
+      const result = await api<{ ok: boolean; emailSent?: boolean }>("/api/teams/assign", {
         method: "POST",
         body: JSON.stringify({
           teamId: Number(selectedTeam),
@@ -114,7 +114,11 @@ export function DirectoryPage({ user, notify }: DirectoryPageProps) {
           role,
         }),
       });
-      notify("Team membership and access role updated.");
+      notify(
+        result.emailSent
+          ? "Team membership & portal access updated, and notification email sent."
+          : "Team membership and access role updated (in-app alert sent).",
+      );
       await load();
     } catch (error) {
       notify(error instanceof Error ? error.message : "Unable to assign team member.", "error");

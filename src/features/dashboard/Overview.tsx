@@ -779,6 +779,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             detail={`${data?.interns ?? 0} active interns`}
             icon={<Users size={20} />}
             tone="tone-blue"
+            onClick={() => onNavigate("employees")}
           />
           <StatCard
             label="Present today"
@@ -786,6 +787,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             detail="Recorded check-ins"
             icon={<Activity size={20} />}
             tone="tone-green"
+            onClick={() => onNavigate("attendance")}
           />
           <StatCard
             label="Late arrivals"
@@ -801,6 +803,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             detail="Awaiting CEO review"
             icon={<FileCheck2 size={20} />}
             tone="tone-purple"
+            onClick={user.role === "ceo" ? () => onNavigate("applications") : undefined}
           />
           <StatCard
             label="Leave requests"
@@ -808,6 +811,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             detail="Pending approval"
             icon={<CalendarDays size={20} />}
             tone="tone-amber"
+            onClick={user.role === "ceo" ? () => onNavigate("leave") : undefined}
           />
         </div>
         <AttendanceAnalyticsChart people={data?.activePeople ?? []} />
@@ -992,6 +996,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             detail="Active assigned accounts"
             icon={<Users size={20} />}
             tone="tone-blue"
+            onClick={() => onNavigate("employees")}
           />
           <StatCard
             label="Present today"
@@ -999,6 +1004,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             detail="Server-recorded check-ins"
             icon={<Activity size={20} />}
             tone="tone-green"
+            onClick={() => onNavigate("attendance")}
           />
           <StatCard
             label="Pending leave"
@@ -1006,6 +1012,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             detail="Requests for your team"
             icon={<CalendarDays size={20} />}
             tone="tone-purple"
+            onClick={() => onNavigate("leave")}
           />
         </div>
         <AttendanceAnalyticsChart people={data?.activePeople ?? []} />

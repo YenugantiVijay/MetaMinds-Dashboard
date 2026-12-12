@@ -8,7 +8,7 @@ const demoDataDir = resolve(process.cwd(), ".meta-minds-demo");
 process.env.DATA_DIR = demoDataDir;
 process.env.NODE_ENV = "development";
 
-const [{ db }, { hashPassword, makeCompanyEmployeeId }] = await Promise.all([
+const [{ db }, { hashPassword }] = await Promise.all([
   import("../src/database.mjs"),
   import("../src/domain.mjs"),
 ]);
@@ -45,11 +45,10 @@ try {
   db.exec("PRAGMA foreign_keys=ON");
 }
 
-const year = new Date().getFullYear();
 const accounts = [
-  { role: "ceo", label: "CEO", name: "Demo CEO", email: "ceo@demo.local", password: "CeoDemo@1234" },
-  { role: "team_lead", label: "Team Lead", name: "Demo Team Lead", email: "lead@demo.local", password: "LeadDemo@1234", employeeId: makeCompanyEmployeeId(year, "9001"), position: "Engineering Team Lead", photoUrl: "https://images.unsplash.com/photo-1560250097-0b93528c311a?auto=format&fit=crop&w=160&q=80" },
-  { role: "team_lead", label: "Team Lead 2", name: "Demo Product Lead", email: "lead2@demo.local", password: "LeadTwoDemo@1234", employeeId: makeCompanyEmployeeId(year, "9003"), position: "Product Team Lead", photoUrl: "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=160&q=80" },
+  { role: "ceo", label: "CEO", email: "ceo@demo.local", password: "CeoDemo@1234" },
+  { role: "team_lead", label: "Team Lead", email: "lead@demo.local", password: "LeadDemo@1234" },
+  { role: "team_lead", label: "Team Lead 2", email: "lead2@demo.local", password: "LeadTwoDemo@1234" },
 ];
 
 try {
@@ -64,33 +63,12 @@ try {
     ]) {
       db.prepare("INSERT OR REPLACE INTO company_settings(key, value) VALUES (?, ?)").run(key, value);
     }
-    db.prepare("INSERT INTO departments(name) VALUES ('Demo Engineering') ON CONFLICT(name) DO NOTHING").run();
-    const departmentId = Number(db.prepare("SELECT id FROM departments WHERE name = 'Demo Engineering'").get().id);
-    const teamId = Number(db.prepare(`
-      INSERT INTO teams(name, department_id) VALUES ('Demo Product Team', ?)
-      ON CONFLICT(name) DO UPDATE SET department_id = excluded.department_id
-      RETURNING id
-    `).get(departmentId).id);
 
     for (const account of accounts) {
-      account.userId = Number(db.prepare(`
+      db.prepare(`
         INSERT INTO users(email, password_hash, role, active) VALUES (?, ?, ?, 1)
         ON CONFLICT(email) DO UPDATE SET password_hash = excluded.password_hash, role = excluded.role, active = 1
-        RETURNING id
-      `).get(account.email, hashPassword(account.password), account.role).id);
-      if (!account.employeeId) continue;
-      account.employeeRowId = Number(db.prepare(`
-        INSERT INTO employees(user_id, employee_id, full_name, employment_type, position, department_id, team_id, proposed_joining_date, photo_url)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(user_id) DO UPDATE SET employee_id = excluded.employee_id, full_name = excluded.full_name,
-          employment_type = excluded.employment_type, position = excluded.position, department_id = excluded.department_id,
-          team_id = excluded.team_id, photo_url = excluded.photo_url
-        RETURNING id
-      `).get(account.userId, account.employeeId, account.name, account.employmentType || "employee", account.position, departmentId, teamId, `${year}-01-01`, account.photoUrl ?? null).id);
-      db.prepare(`
-        INSERT INTO team_members(team_id, employee_id) VALUES (?, ?)
-        ON CONFLICT(employee_id) DO UPDATE SET team_id = excluded.team_id
-      `).run(teamId, account.employeeRowId);
+      `).run(account.email, hashPassword(account.password), account.role);
     }
 
     for (const leaveType of [
@@ -111,9 +89,9 @@ try {
 
   console.log(`Demo accounts ready in the isolated database: ${demoDataDir}`);
   for (const account of accounts) {
-    console.log(`${account.label}: ${account.email}${account.employeeId ? ` / ${account.employeeId}` : ""} | ${account.password}`);
+    console.log(`${account.label}: ${account.email} | ${account.password}`);
   }
-  console.log("Employee demo data and employee demo logins have been removed; only leadership/team lead accounts are seeded.");
+  console.log("All demo employee rows, fake teams, and employee logins removed; only leadership accounts remain.");
   console.log("These demo credentials are local-only. Never use or deploy them in production.");
 } finally {
   db.close();

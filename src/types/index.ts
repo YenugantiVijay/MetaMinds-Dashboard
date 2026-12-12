@@ -12,6 +12,8 @@ export type User = {
   position: string | null;
   department: string | null;
   teamId?: number | null;
+  team?: string | null;
+  branch?: string | null;
   photoUrl?: string | null;
 };
 
