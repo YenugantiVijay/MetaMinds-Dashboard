@@ -69,6 +69,8 @@ export function App() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [messagesOpen, setMessagesOpen] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [emailConfigured, setEmailConfigured] = useState<boolean | null>(null);
 
   const activationToken = useMemo(
     () => new URLSearchParams(window.location.search).get("activate") || "",
@@ -113,6 +115,26 @@ export function App() {
   const updatePhotoUrl = useCallback((photoUrl: string | null) => {
     setUser((current) => (current ? { ...current, photoUrl } : current));
   }, []);
+
+  const refreshHeaderStatus = useCallback(() => {
+    if (!user) return;
+    api<Array<{ readAt: string | null }>>("/api/notifications")
+      .then((items) => setUnreadCount(items.filter((item) => !item.readAt).length))
+      .catch(() => {});
+    api<{ emailConfigured: boolean }>("/api/health")
+      .then((res) => setEmailConfigured(res.emailConfigured))
+      .catch(() => {});
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) {
+      setUnreadCount(0);
+      return;
+    }
+    refreshHeaderStatus();
+    const timer = window.setInterval(refreshHeaderStatus, 30000);
+    return () => window.clearInterval(timer);
+  }, [user, section, refreshHeaderStatus]);
 
   useEffect(() => {
     api<{ user: User | null; csrfToken: string }>("/api/auth/me")
@@ -256,6 +278,8 @@ export function App() {
         <Topbar
           user={user}
           title={sectionTitles[section]}
+          unreadCount={unreadCount}
+          emailConfigured={emailConfigured}
           onMenu={() => setMenuOpen(true)}
           onNotifications={() => setNotificationsOpen(true)}
           onNavigate={setSection}
@@ -277,7 +301,16 @@ export function App() {
         {section === "audit" && user.role === "ceo" && <AuditPage notify={notify} />}
       </main>
       {notificationsOpen && (
-        <NotificationsPanel onClose={() => setNotificationsOpen(false)} notify={notify} />
+        <NotificationsPanel
+          onClose={() => {
+            setNotificationsOpen(false);
+            refreshHeaderStatus();
+          }}
+          notify={notify}
+          userRole={user.role}
+          onNavigate={setSection}
+          onUpdated={setUnreadCount}
+        />
       )}
       {messagesOpen && <EmailStatusPanel onClose={() => setMessagesOpen(false)} notify={notify} />}
       {helpOpen && <HelpPanel onClose={() => setHelpOpen(false)} />}

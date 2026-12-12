@@ -1390,4 +1390,26 @@ test("Registration invite links, resends, email OTP verification, and CEO SMTP t
   assert.equal(smtpTest.status, 200, JSON.stringify(smtpTest.payload));
   assert.equal(smtpTest.payload.ok, true);
   assert.ok(smtpMessages.some((msg) => msg.includes("SMTP Test Email")));
+
+  // Notification read-all + team role assignment notification/email
+  const notifUser = adminDb.prepare("SELECT id FROM users WHERE role = 'employee' LIMIT 1").get();
+  adminDb.prepare("INSERT INTO notifications(user_id, category, title, message) VALUES (?, 'task', 'Unread check', 'Check unread count')").run(1);
+  const notifsBefore = await request("/api/notifications", { jar: adminJar });
+  assert.ok(notifsBefore.payload.some((n) => !n.readAt));
+  const readAllRes = await request("/api/notifications/read-all", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: {},
+  });
+  assert.equal(readAllRes.status, 200);
+  assert.equal(readAllRes.payload.ok, true);
+  const notifsAfter = await request("/api/notifications", { jar: adminJar });
+  assert.equal(notifsAfter.payload.filter((n) => !n.readAt).length, 0);
+
+  const settingsView = await request("/api/settings", { jar: adminJar });
+  assert.equal(settingsView.status, 200);
+  assert.ok(settingsView.payload.smtpConfig && "source" in settingsView.payload.smtpConfig);
+  assert.equal("password" in settingsView.payload.smtpConfig, false);
+  assert.ok(notifUser);
 });

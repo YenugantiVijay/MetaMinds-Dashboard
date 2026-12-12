@@ -917,3 +917,45 @@ test("Scenario 16 — Border arrow sidebar toggle, full-width recent attendance,
   await page.locator(".chart-date-reset").click();
   await lookupBar.waitFor({ state: "hidden" });
 });
+
+test("Scenario 17 — Modern Topbar, live Bell Notifications & Mark All Read, KPI card hovers, Company Work & Settings SMTP UI", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator(".sidebar-logout").click();
+  await page.click("#login-identifier");
+  await page.fill("#login-identifier", "ceo@metaminds.local");
+  await page.click("#login-password");
+  await page.fill("#login-password", "Admin@SecurePassword123!");
+  await page.click("button[type='submit']");
+  await page.getByRole("heading", { name: /Good / }).waitFor({ state: "visible" });
+
+  // Verify Topbar role & branch pills + mail readiness + notification unread counter
+  await page.locator(".topbar-portal-pill:has-text('Executive Portal')").waitFor({ state: "visible" });
+  await page.locator(".topbar-ctx-chip:has-text('Head Office')").waitFor({ state: "visible" });
+  await page.locator(".topbar-mail-chip:has-text('Mail Ready')").waitFor({ state: "visible" });
+
+  // Seed an unread CEO notification and verify bell counter renders & Mark All Read clears it
+  db.prepare("INSERT INTO notifications(user_id, category, title, message) VALUES (1, 'application', 'Review pending item', 'New update waiting in Applications.')").run();
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  const badge = page.locator(".notification-badge-count");
+  await badge.waitFor({ state: "visible" });
+  await capture("18_ceo_overview_modern_topbar_and_cards.png");
+
+  await page.locator(".topbar-bell-btn").click();
+  await page.locator(".notification-read-all").waitFor({ state: "visible" });
+  await page.locator(".notification-read-all").click();
+  await badge.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Close notifications" }).click();
+
+  // Verify modern Company Work workspace layout
+  await page.locator(".side-nav button:has-text('Team Work')").click();
+  await page.locator(".team-work-workspace").waitFor({ state: "visible" });
+  await page.locator(".tw-priority-pills .tw-priority-pill.is-high").click();
+  assert.equal(await page.locator(".tw-priority-pills .tw-priority-pill.is-high").getAttribute("aria-checked"), "true");
+  await capture("19_company_work_redesigned.png");
+
+  // Verify Settings page SMTP configuration panel & branch field
+  await page.locator(".sidebar-footer button:has-text('Settings'), .sidebar-footer .sidebar-action:has-text('Settings')").click();
+  await page.locator(".smtp-setup-card").waitFor({ state: "visible" });
+  await capture("20_settings_smtp_setup.png");
+});

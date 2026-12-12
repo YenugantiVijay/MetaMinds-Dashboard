@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Bell, X } from "lucide-react";
-import type { NotifyFn, User } from "../../types";
+import { Bell, CalendarDays, CheckCheck, ClipboardList, Clock3, FileCheck2, ShieldCheck, X } from "lucide-react";
+import type { NotifyFn, Section, User } from "../../types";
 import { api } from "../../services/api";
 import { EmptyState } from "../ui/EmptyState";
 import { LoadingState } from "../ui/LoadingState";
@@ -37,25 +37,103 @@ export function WorkspacePanel({ title, description, onClose, children }: Worksp
   );
 }
 
-export function NotificationsPanel({ onClose, notify }: { onClose: () => void; notify: NotifyFn }) {
+function sectionForNotificationCategory(category: string, role?: User["role"]): Section | null {
+  switch (category) {
+    case "task":
+      return "team_work";
+    case "application":
+      return role === "ceo" ? "applications" : "overview";
+    case "attendance":
+      return "attendance";
+    case "leave":
+    case "holiday":
+      return "leave";
+    case "access":
+      return "employees";
+    default:
+      return null;
+  }
+}
+
+function categoryIcon(category: string) {
+  switch (category) {
+    case "task":
+      return <ClipboardList size={15} />;
+    case "application":
+      return <FileCheck2 size={15} />;
+    case "attendance":
+      return <Clock3 size={15} />;
+    case "leave":
+    case "holiday":
+      return <CalendarDays size={15} />;
+    case "access":
+      return <ShieldCheck size={15} />;
+    default:
+      return <Bell size={15} />;
+  }
+}
+
+export function NotificationsPanel({
+  onClose,
+  notify,
+  userRole,
+  onNavigate,
+  onUpdated,
+}: {
+  onClose: () => void;
+  notify: NotifyFn;
+  userRole?: User["role"];
+  onNavigate?: (section: Section) => void;
+  onUpdated?: (unreadCount: number) => void;
+}) {
   const [items, setItems] = useState<
-    Array<{ id: number; title: string; message: string; readAt: string | null; createdAt: string }>
+    Array<{ id: number; category: string; title: string; message: string; readAt: string | null; createdAt: string }>
   >([]);
+  const [markingAll, setMarkingAll] = useState(false);
 
   useEffect(() => {
     api<typeof items>("/api/notifications")
-      .then(setItems)
+      .then((rows) => {
+        setItems(rows);
+        onUpdated?.(rows.filter((item) => !item.readAt).length);
+      })
       .catch((error) => notify(error instanceof Error ? error.message : "Could not load notifications.", "error"));
-  }, [notify]);
+  }, [notify, onUpdated]);
 
-  async function markRead(id: number) {
+  const unreadCount = items.filter((item) => !item.readAt).length;
+
+  async function markRead(item: (typeof items)[number]) {
     try {
-      await api("/api/notifications/read", { method: "POST", body: JSON.stringify({ id }) });
-      setItems((current) =>
-        current.map((item) => (item.id === id ? { ...item, readAt: new Date().toISOString() } : item))
-      );
+      if (!item.readAt) {
+        await api("/api/notifications/read", { method: "POST", body: JSON.stringify({ id: item.id }) });
+        const nextItems = items.map((entry) =>
+          entry.id === item.id ? { ...entry, readAt: new Date().toISOString() } : entry,
+        );
+        setItems(nextItems);
+        onUpdated?.(nextItems.filter((entry) => !entry.readAt).length);
+      }
+      const target = sectionForNotificationCategory(item.category, userRole);
+      if (target && onNavigate) {
+        onNavigate(target);
+        onClose();
+      }
     } catch (error) {
       notify(error instanceof Error ? error.message : "Unable to mark notification read.", "error");
+    }
+  }
+
+  async function markAllRead() {
+    if (!unreadCount || markingAll) return;
+    setMarkingAll(true);
+    try {
+      await api("/api/notifications/read-all", { method: "POST", body: JSON.stringify({}) });
+      const now = new Date().toISOString();
+      setItems((current) => current.map((item) => (item.readAt ? item : { ...item, readAt: now })));
+      onUpdated?.(0);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Unable to mark all notifications read.", "error");
+    } finally {
+      setMarkingAll(false);
     }
   }
 
@@ -69,12 +147,27 @@ export function NotificationsPanel({ onClose, notify }: { onClose: () => void; n
       <aside className="notification-panel" aria-label="Notifications">
         <div className="notification-heading">
           <div>
-            <h2>Notifications</h2>
-            <p>Updates for your account</p>
+            <h2>
+              Notifications
+              {unreadCount > 0 && <span className="notification-unread-pill">{unreadCount} new</span>}
+            </h2>
+            <p>Live updates for your portal and role</p>
           </div>
-          <button className="icon-button" onClick={onClose} aria-label="Close notifications">
-            <X size={18} />
-          </button>
+          <div className="notification-head-actions">
+            {unreadCount > 0 && (
+              <button
+                type="button"
+                className="notification-read-all"
+                disabled={markingAll}
+                onClick={() => void markAllRead()}
+              >
+                <CheckCheck size={14} /> Mark all read
+              </button>
+            )}
+            <button className="icon-button" onClick={onClose} aria-label="Close notifications">
+              <X size={18} />
+            </button>
+          </div>
         </div>
         {items.length ? (
           <div className="notification-list">
@@ -82,15 +175,20 @@ export function NotificationsPanel({ onClose, notify }: { onClose: () => void; n
               <button
                 key={item.id}
                 className={`notification-item ${item.readAt ? "" : "notification-unread"}`}
-                onClick={() => void markRead(item.id)}
+                onClick={() => void markRead(item)}
               >
-                <span className="notification-dot" />
-                <span>
-                  <strong>{item.title}</strong>
+                <span className={`notification-cat-icon cat-${item.category || "general"}`}>
+                  {categoryIcon(item.category)}
+                </span>
+                <span className="notification-item-body">
+                  <strong>
+                    {item.title}
+                    {!item.readAt && <i className="notification-dot" />}
+                  </strong>
                   <small>{item.message}</small>
                   <time>
                     {new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short" }).format(
-                      new Date(item.createdAt)
+                      new Date(item.createdAt),
                     )}
                   </time>
                 </span>
