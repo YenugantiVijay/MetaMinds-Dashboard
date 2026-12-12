@@ -79,6 +79,7 @@ async function listen(server) {
 
 async function startMockSmtp() {
   smtpServer = createTcpServer((socket) => {
+    socket.on("error", () => {});
     socket.setEncoding("utf8");
     socket.write("220 mock.local ESMTP\r\n");
     let buffered = "";
@@ -1220,4 +1221,195 @@ test("CEO and HR dashboard reports late arrivals and HR can assign work", async 
     method: "POST",
     body: { teamId: hrTeam.id, employeeId: hrTarget.id, role: "employee" },
   });
+});
+
+test("CEO can manually assign a custom Employee ID when approving and duplicate IDs are rejected", async () => {
+  const app1Id = Number(
+    adminDb.prepare(`
+      INSERT INTO employee_applications(
+        reference, full_name, first_name, last_name, email, mobile, phone, employment_type,
+        position, department, proposed_joining_date, education, status, privacy_acknowledged_at, email_verified_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', datetime('now'), datetime('now'))
+    `).run(
+      "APP-MANUAL-1",
+      "Manual ID Candidate One",
+      "Manual",
+      "One",
+      "manual-id-1@example.test",
+      "+91 90000 11111",
+      "+91 90000 11111",
+      "employee",
+      "Backend Engineer",
+      "Engineering",
+      "2026-11-10",
+      "B.Tech",
+    ).lastInsertRowid,
+  );
+
+  const approveCustom = await request(`/api/applications/${app1Id}/approve`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { employeeId: "mm-custom-401" },
+  });
+  assert.equal(approveCustom.status, 200, JSON.stringify(approveCustom.payload));
+  assert.equal(approveCustom.payload.employeeId, "MM-CUSTOM-401");
+  const empRow1 = adminDb.prepare("SELECT employee_id FROM employees WHERE employee_id = ?").get("MM-CUSTOM-401");
+  assert.equal(empRow1?.employee_id, "MM-CUSTOM-401");
+
+  const app2Id = Number(
+    adminDb.prepare(`
+      INSERT INTO employee_applications(
+        reference, full_name, first_name, last_name, email, mobile, phone, employment_type,
+        position, department, proposed_joining_date, education, status, privacy_acknowledged_at, email_verified_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', datetime('now'), datetime('now'))
+    `).run(
+      "APP-MANUAL-2",
+      "Manual ID Candidate Two",
+      "Manual",
+      "Two",
+      "manual-id-2@example.test",
+      "+91 90000 22222",
+      "+91 90000 22222",
+      "employee",
+      "QA Engineer",
+      "Engineering",
+      "2026-11-10",
+      "B.Tech",
+    ).lastInsertRowid,
+  );
+
+  const dupAttempt = await request(`/api/applications/${app2Id}/approve`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { employeeId: "MM-CUSTOM-401" },
+  });
+  assert.equal(dupAttempt.status, 409);
+
+  const badAttempt = await request(`/api/applications/${app2Id}/approve`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { employeeId: "bad id!" },
+  });
+  assert.equal(badAttempt.status, 400);
+
+  const validSecond = await request(`/api/applications/${app2Id}/approve`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { employeeId: "ENG-990" },
+  });
+  assert.equal(validSecond.status, 200, JSON.stringify(validSecond.payload));
+  assert.equal(validSecond.payload.employeeId, "ENG-990");
+  const manualEmpRow2 = adminDb.prepare("SELECT employee_id FROM employees WHERE employee_id = ?").get("ENG-990");
+  assert.equal(manualEmpRow2?.employee_id, "ENG-990");
+});
+
+test("Registration invite links, resends, email OTP verification, and CEO SMTP test emails work reliably even with older pending outbox items", async () => {
+  // Seed 6 older pending outbox rows to ensure new invitations never stall behind LIMIT batches
+  for (let i = 0; i < 6; i += 1) {
+    adminDb.prepare("INSERT INTO email_outbox(recipient, subject, encrypted_payload, status, attempts) VALUES (?, ?, ?, 'pending', 7)")
+      .run(`backlog-${i}@example.test`, "Backlog", "invalid-cipher");
+  }
+
+  const beforeMsgCount = smtpMessages.length;
+  const invite = await request("/api/application-invitations", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { fullName: "Mail Reliability Candidate", email: "mail-check@example.test" },
+  });
+  assert.equal(invite.status, 201, JSON.stringify(invite.payload));
+  assert.equal(invite.payload.emailQueued, true, `Expected immediate invite delivery, got: ${JSON.stringify(invite.payload)}`);
+  assert.equal(invite.payload.emailError, "");
+  assert.ok(smtpMessages.length > beforeMsgCount, "SMTP mock should have received the invitation email immediately");
+
+  // Resend invitation refreshes token and immediately emails new link
+  const firstToken = new URL(invite.payload.invitationUrl).searchParams.get("invite");
+  const resent = await request(`/api/application-invitations/${invite.payload.id}/resend`, {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: {},
+  });
+  assert.equal(resent.status, 200, JSON.stringify(resent.payload));
+  assert.equal(resent.payload.emailQueued, true);
+  const secondToken = new URL(resent.payload.invitationUrl).searchParams.get("invite");
+  assert.notEqual(secondToken, firstToken);
+
+  // Old invitation token must now be invalid while the refreshed one works and sends email OTP cleanly
+  const oldValidation = await request("/api/application-invitations/validate", {
+    method: "POST",
+    csrf: employeeCsrf,
+    jar: employeeJar,
+    body: { invitationToken: firstToken },
+  });
+  assert.equal(oldValidation.status, 403);
+
+  const freshJar = {};
+  const initMe = await request("/api/auth/me", { jar: freshJar });
+  const freshCsrf = initMe.payload.csrfToken;
+  const started = await request("/api/applications/verification/start", {
+    jar: freshJar,
+    csrf: freshCsrf,
+    method: "POST",
+    body: { fullName: "Mail Reliability Candidate", invitationToken: secondToken },
+  });
+  assert.equal(started.status, 200);
+
+  const otpSent = await request("/api/applications/verification/email/send", {
+    jar: freshJar,
+    csrf: freshCsrf,
+    method: "POST",
+    body: { email: "mail-check@example.test" },
+  });
+  assert.equal(otpSent.status, 200, JSON.stringify(otpSent.payload));
+  assert.equal(otpSent.payload.ok, true);
+  const otpCode = latestEmailOtp();
+  const otpVerify = await request("/api/applications/verification/email/verify", {
+    jar: freshJar,
+    csrf: freshCsrf,
+    method: "POST",
+    body: { code: otpCode },
+  });
+  assert.equal(otpVerify.status, 200);
+  assert.equal(otpVerify.payload.verified, true);
+
+  // Clean up test backlog rows before live SMTP test
+  adminDb.prepare("DELETE FROM email_outbox WHERE recipient LIKE 'backlog-%'").run();
+
+  // CEO SMTP live test endpoint
+  const smtpTest = await request("/api/settings/email/test", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: { recipient: "ceo-verify@example.test" },
+  });
+  assert.equal(smtpTest.status, 200, JSON.stringify(smtpTest.payload));
+  assert.equal(smtpTest.payload.ok, true);
+  assert.ok(smtpMessages.some((msg) => msg.includes("SMTP Test Email")));
+
+  // Notification read-all + team role assignment notification/email
+  const notifUser = adminDb.prepare("SELECT id FROM users WHERE role = 'employee' LIMIT 1").get();
+  adminDb.prepare("INSERT INTO notifications(user_id, category, title, message) VALUES (?, 'task', 'Unread check', 'Check unread count')").run(1);
+  const notifsBefore = await request("/api/notifications", { jar: adminJar });
+  assert.ok(notifsBefore.payload.some((n) => !n.readAt));
+  const readAllRes = await request("/api/notifications/read-all", {
+    jar: adminJar,
+    csrf: adminCsrf,
+    method: "POST",
+    body: {},
+  });
+  assert.equal(readAllRes.status, 200);
+  assert.equal(readAllRes.payload.ok, true);
+  const notifsAfter = await request("/api/notifications", { jar: adminJar });
+  assert.equal(notifsAfter.payload.filter((n) => !n.readAt).length, 0);
+
+  const settingsView = await request("/api/settings", { jar: adminJar });
+  assert.equal(settingsView.status, 200);
+  assert.ok(settingsView.payload.smtpConfig && "source" in settingsView.payload.smtpConfig);
+  assert.equal("password" in settingsView.payload.smtpConfig, false);
+  assert.ok(notifUser);
 });

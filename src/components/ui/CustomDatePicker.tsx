@@ -26,6 +26,10 @@ export interface CustomDatePickerProps {
   required?: boolean;
   minDate?: string;
   maxDate?: string;
+  todayDate?: string;
+  align?: "left" | "right";
+  compact?: boolean;
+  ariaLabel?: string;
   disabled?: boolean;
 }
 
@@ -36,29 +40,39 @@ export function CustomDatePicker({
   required,
   minDate,
   maxDate,
+  todayDate,
+  align = "left",
+  compact = false,
+  ariaLabel,
   disabled,
 }: CustomDatePickerProps) {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const initialDate = useMemo(() => {
-    if (value && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
-      const [y, m, d] = value.split("-").map(Number);
+    const seed = (value && /^\d{4}-\d{2}-\d{2}$/.test(value))
+      ? value
+      : (todayDate && /^\d{4}-\d{2}-\d{2}$/.test(todayDate) ? todayDate : "");
+    if (seed) {
+      const [y, m, d] = seed.split("-").map(Number);
       return new Date(y, m - 1, d);
     }
     return new Date();
-  }, [value]);
+  }, [value, todayDate]);
 
   const [viewYear, setViewYear] = useState(initialDate.getFullYear());
   const [viewMonth, setViewMonth] = useState(initialDate.getMonth());
 
   useEffect(() => {
-    if (value && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
-      const [y, m] = value.split("-").map(Number);
+    const seed = (value && /^\d{4}-\d{2}-\d{2}$/.test(value))
+      ? value
+      : (todayDate && /^\d{4}-\d{2}-\d{2}$/.test(todayDate) ? todayDate : "");
+    if (seed) {
+      const [y, m] = seed.split("-").map(Number);
       setViewYear(y);
       setViewMonth(m - 1);
     }
-  }, [value]);
+  }, [value, todayDate]);
 
   useEffect(() => {
     function handlePointerDown(e: MouseEvent) {
@@ -73,12 +87,13 @@ export function CustomDatePicker({
   }, [isOpen]);
 
   const todayStr = useMemo(() => {
+    if (todayDate && /^\d{4}-\d{2}-\d{2}$/.test(todayDate)) return todayDate;
     const now = new Date();
     const y = now.getFullYear();
     const m = String(now.getMonth() + 1).padStart(2, "0");
     const d = String(now.getDate()).padStart(2, "0");
     return `${y}-${m}-${d}`;
-  }, []);
+  }, [todayDate]);
 
   function handlePrevMonth() {
     if (viewMonth === 0) {
@@ -156,12 +171,16 @@ export function CustomDatePicker({
   }, [viewYear, viewMonth, minDate, maxDate]);
 
   return (
-    <div className={`custom-datepicker ${disabled ? "datepicker-disabled" : ""}`} ref={containerRef}>
+    <div
+      className={`custom-datepicker ${compact ? "custom-datepicker-compact" : ""} ${disabled ? "datepicker-disabled" : ""}`}
+      ref={containerRef}
+    >
       <button
         type="button"
         className={`datepicker-trigger ${isOpen ? "datepicker-trigger-active" : ""} ${value ? "datepicker-has-value" : ""}`}
         onClick={() => !disabled && setIsOpen((prev) => !prev)}
         disabled={disabled}
+        aria-label={ariaLabel}
         aria-haspopup="dialog"
         aria-expanded={isOpen}
       >
@@ -186,7 +205,11 @@ export function CustomDatePicker({
       />
 
       {isOpen && (
-        <div className="cal-popover" role="dialog" aria-label="Choose date">
+        <div
+          className={`cal-popover ${align === "right" ? "cal-popover-right" : ""}`}
+          role="dialog"
+          aria-label="Choose date"
+        >
           <div className="cal-header">
             <span className="cal-month-title">
               {CAL_MONTH_NAMES[viewMonth]}, {viewYear}

@@ -47,18 +47,79 @@ const REQUIRED_APPLICATION_DOCUMENTS = [
 const sessions = db.prepare(`
   SELECT s.token_hash, s.csrf_hash, s.expires_at, u.id AS user_id, u.email, u.role, u.active,
          e.id AS employee_row_id, e.employee_id, e.full_name, e.employment_type, e.position,
-         e.department_id, d.name AS department, e.team_id, e.photo_url
+         e.department_id, d.name AS department, e.team_id, t.name AS team, e.photo_url
   FROM sessions s
   JOIN users u ON u.id = s.user_id
   LEFT JOIN employees e ON e.user_id = u.id
   LEFT JOIN departments d ON d.id = e.department_id
+  LEFT JOIN teams t ON t.id = e.team_id
   WHERE s.token_hash = ? AND s.expires_at > ?
 `);
 const attempts = new Map();
 let drainingOutbox = false;
 
+function readDbSmtpSettings() {
+  try {
+    const rows = db.prepare(`
+      SELECT key, value FROM company_settings
+      WHERE key IN ('smtp_host', 'smtp_port', 'smtp_secure', 'smtp_user', 'smtp_from', 'smtp_password_enc', 'ceo_notification_email')
+    `).all();
+    const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+    let decryptedPassword = "";
+    if (map.smtp_password_enc) {
+      try {
+        decryptedPassword = decryptPayload(map.smtp_password_enc)?.password || "";
+      } catch {
+        decryptedPassword = "";
+      }
+    }
+    return {
+      host: (map.smtp_host || "").trim(),
+      port: (map.smtp_port || "587").trim(),
+      secure: map.smtp_secure === "true",
+      user: (map.smtp_user || "").trim(),
+      from: (map.smtp_from || "").trim(),
+      password: decryptedPassword,
+      hasPassword: Boolean(decryptedPassword),
+      ceoNotificationEmail: (map.ceo_notification_email || "").trim(),
+    };
+  } catch {
+    return {
+      host: "",
+      port: "587",
+      secure: false,
+      user: "",
+      from: "",
+      password: "",
+      hasPassword: false,
+      ceoNotificationEmail: "",
+    };
+  }
+}
+
+function ceoNotificationEmailAddress() {
+  return process.env.CEO_NOTIFICATION_EMAIL?.trim() || getSetting("ceo_notification_email")?.trim() || "";
+}
+
 function smtpConfiguration() {
-  return getSmtpConfiguration();
+  const envConfig = getSmtpConfiguration(process.env);
+  if (envConfig.configured) {
+    return { ...envConfig, source: "env" };
+  }
+  const dbSettings = readDbSmtpSettings();
+  if (dbSettings.host || dbSettings.from || dbSettings.user) {
+    const dbConfig = getSmtpConfiguration({
+      ...process.env,
+      SMTP_HOST: dbSettings.host,
+      SMTP_PORT: dbSettings.port || "587",
+      SMTP_SECURE: dbSettings.secure ? "true" : "false",
+      SMTP_USER: dbSettings.user,
+      SMTP_PASSWORD: dbSettings.password,
+      SMTP_FROM: dbSettings.from,
+    });
+    return { ...dbConfig, source: dbConfig.configured ? "database" : "none" };
+  }
+  return { ...envConfig, source: "none" };
 }
 
 class HttpError extends Error {
@@ -153,6 +214,10 @@ function currentDateInZone(zone = getSetting("timezone") || "Asia/Kolkata", date
 
 function safeUser(user) {
   if (!user) return null;
+  let branch = "Head Office";
+  try {
+    branch = getSetting("company_branch")?.trim() || "Head Office";
+  } catch {}
   return {
     id: user.user_id,
     email: user.email,
@@ -163,6 +228,8 @@ function safeUser(user) {
     position: user.position ?? null,
     department: user.department ?? null,
     teamId: user.team_id ?? null,
+    team: user.team ?? null,
+    branch,
     photoUrl: user.photo_url ?? null,
   };
 }
@@ -339,9 +406,82 @@ function queueEmail(recipient, subject, text, html) {
   return queueEmailMessage(recipient, subject, text, html) !== null;
 }
 
+function classifySmtpFailure(error) {
+  const rawCode = error && typeof error === "object" && typeof error.code === "string"
+    ? error.code
+    : "SMTP_DELIVERY_FAILED";
+  const safeCode = /^[A-Z0-9_]+$/.test(rawCode) ? rawCode : "SMTP_DELIVERY_FAILED";
+  const responseCode = error && typeof error === "object" && typeof error.responseCode === "number"
+    ? error.responseCode
+    : null;
+  if (safeCode === "EAUTH" || responseCode === 535) {
+    return {
+      safeCode,
+      userMessage: "SMTP authentication failed (EAUTH). For Gmail, use smtp.gmail.com, port 465 with SMTP_SECURE=true, and a Google App Password in SMTP_PASSWORD.",
+    };
+  }
+  if (["ECONNECTION", "ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND", "ESOCKET"].includes(safeCode)) {
+    return {
+      safeCode,
+      userMessage: `Could not connect to SMTP server (${safeCode}). Check SMTP_HOST, SMTP_PORT, SMTP_SECURE, and network connectivity.`,
+    };
+  }
+  return {
+    safeCode,
+    userMessage: `SMTP delivery failed (${safeCode}).`,
+  };
+}
+
 function smtpTransport() {
   const configuration = smtpConfiguration();
   return configuration.configured ? nodemailer.createTransport(configuration.transport) : null;
+}
+
+async function deliverOutboxMessage(message, transport, fromAddress) {
+  const claimed = db.prepare("UPDATE email_outbox SET status = 'sending', attempts = attempts + 1 WHERE id = ? AND status = 'pending'").run(message.id);
+  if (claimed.changes !== 1) return false;
+  let payload;
+  try {
+    payload = decryptPayload(message.encrypted_payload);
+  } catch (error) {
+    db.prepare("UPDATE email_outbox SET status = 'pending', last_error = ? WHERE id = ?")
+      .run(`Outbox payload could not be decrypted (${error.code ?? "DECRYPTION_FAILED"})`, message.id);
+    return false;
+  }
+  try {
+    await transport.sendMail({
+      from: fromAddress,
+      to: message.recipient,
+      subject: message.subject,
+      text: payload.text,
+      ...(payload.html ? { html: payload.html } : {}),
+    });
+    db.prepare("UPDATE email_outbox SET status = 'sent', sent_at = ?, last_error = NULL WHERE id = ?").run(timestamp(), message.id);
+    return true;
+  } catch (error) {
+    const { userMessage } = classifySmtpFailure(error);
+    db.prepare("UPDATE email_outbox SET status = CASE WHEN attempts >= 8 THEN 'failed' ELSE 'pending' END, last_error = ? WHERE id = ?")
+      .run(userMessage, message.id);
+    return false;
+  }
+}
+
+async function deliverOutboxMessageById(messageId) {
+  if (!messageId) return false;
+  const configuration = smtpConfiguration();
+  if (!configuration.configured) return false;
+  const message = db.prepare("SELECT * FROM email_outbox WHERE id = ? AND status = 'pending' AND attempts < 8").get(messageId);
+  if (!message) return false;
+  const transport = nodemailer.createTransport(configuration.transport);
+  try {
+    return await deliverOutboxMessage(message, transport, configuration.from);
+  } finally {
+    try {
+      transport.close?.();
+    } catch (error) {
+      console.error("SMTP transport close failed", { error: error.code ?? "SMTP_CLOSE_FAILED" });
+    }
+  }
 }
 
 async function drainOutbox() {
@@ -349,36 +489,14 @@ async function drainOutbox() {
   drainingOutbox = true;
   let transport = null;
   try {
-    transport = smtpTransport();
-    if (!transport) return;
-    const messages = db.prepare("SELECT * FROM email_outbox WHERE status = 'pending' AND attempts < 8 ORDER BY id LIMIT 5").all();
-    for (const message of messages) {
-      const claimed = db.prepare("UPDATE email_outbox SET status = 'sending', attempts = attempts + 1 WHERE id = ? AND status = 'pending'").run(message.id);
-      if (claimed.changes !== 1) continue;
-      let payload;
-      try {
-        payload = decryptPayload(message.encrypted_payload);
-      } catch (error) {
-        db.prepare("UPDATE email_outbox SET status = 'pending', last_error = ? WHERE id = ?")
-          .run(`Outbox payload could not be decrypted (${error.code ?? "DECRYPTION_FAILED"})`, message.id);
-        continue;
-      }
-      try {
-        await transport.sendMail({
-          from: smtpConfiguration().from,
-          to: message.recipient,
-          subject: message.subject,
-          text: payload.text,
-          ...(payload.html ? { html: payload.html } : {}),
-        });
-        db.prepare("UPDATE email_outbox SET status = 'sent', sent_at = ?, last_error = NULL WHERE id = ?").run(timestamp(), message.id);
-      } catch (error) {
-        const code = error && typeof error === "object" && typeof error.code === "string"
-          ? error.code
-          : "SMTP_DELIVERY_FAILED";
-        const safeCode = /^[A-Z0-9_]+$/.test(code) ? code : "SMTP_DELIVERY_FAILED";
-        db.prepare("UPDATE email_outbox SET status = CASE WHEN attempts >= 8 THEN 'failed' ELSE 'pending' END, last_error = ? WHERE id = ?")
-          .run(`SMTP delivery failed (${safeCode})`, message.id);
+    const configuration = smtpConfiguration();
+    if (!configuration.configured) return;
+    transport = nodemailer.createTransport(configuration.transport);
+    for (let pass = 0; pass < 10; pass += 1) {
+      const messages = db.prepare("SELECT * FROM email_outbox WHERE status = 'pending' AND attempts < 8 ORDER BY id LIMIT 10").all();
+      if (!messages.length) break;
+      for (const message of messages) {
+        await deliverOutboxMessage(message, transport, configuration.from);
       }
     }
   } catch (error) {
@@ -1049,9 +1167,9 @@ async function createApplicationInvitation(body, context) {
   let emailQueued = false;
   let emailError = "";
   if (created.emailMessageId) {
-    await drainOutbox();
+    emailQueued = await deliverOutboxMessageById(created.emailMessageId);
     const message = db.prepare("SELECT status, last_error FROM email_outbox WHERE id = ?").get(created.emailMessageId);
-    emailQueued = message?.status === "sent";
+    emailQueued = emailQueued || message?.status === "sent";
     if (!emailQueued) {
       emailError = message?.last_error
         || (message?.status === "pending" ? "Email is queued but delivery is still pending." : "SMTP delivery failed.");
@@ -1061,6 +1179,50 @@ async function createApplicationInvitation(body, context) {
   }
   const { emailMessageId, ...response } = created;
   return { status: 201, body: { ...response, emailQueued, emailError } };
+}
+
+async function resendApplicationInvitation(invitationId, context) {
+  const user = requireUser(context);
+  requireRole(user, "ceo");
+  rateLimit(context.req, `application-invites:${user.user_id}`, 30, 60 * 60 * 1000);
+  const rawToken = randomBytes(32).toString("base64url");
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const inviteUrl = `${appUrl.origin}/?invite=${encodeURIComponent(rawToken)}`;
+  const expiryLabel = new Intl.DateTimeFormat("en", {
+    dateStyle: "medium", timeStyle: "short", timeZone: process.env.COMPANY_TIMEZONE || "Asia/Kolkata",
+  }).format(new Date(expiresAt));
+
+  const updated = withTransaction(() => {
+    const existing = db.prepare(`
+      SELECT id, email, full_name AS fullName
+      FROM application_invitations
+      WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL
+    `).get(invitationId);
+    if (!existing) fail(404, "Active invitation not found or it has already been used or revoked.");
+    db.prepare(`
+      UPDATE application_invitations SET token_hash = ?, expires_at = ?
+      WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL
+    `).run(hash(rawToken), expiresAt, invitationId);
+    const emailContent = applicationInviteEmail({ name: existing.fullName, inviteUrl, expiresAt: expiryLabel });
+    const emailMessageId = queueEmailMessage(existing.email, emailContent.subject, emailContent.text, emailContent.html);
+    audit(user.user_id, "application.invitation_resent", "application_invitation", invitationId);
+    return { id: existing.id, email: existing.email, fullName: existing.fullName, expiresAt, emailMessageId, invitationUrl: inviteUrl };
+  });
+
+  let emailQueued = false;
+  let emailError = "";
+  if (updated.emailMessageId) {
+    emailQueued = await deliverOutboxMessageById(updated.emailMessageId);
+    const message = db.prepare("SELECT status, last_error FROM email_outbox WHERE id = ?").get(updated.emailMessageId);
+    emailQueued = emailQueued || message?.status === "sent";
+    if (!emailQueued) {
+      emailError = message?.last_error || "SMTP delivery failed.";
+    }
+  } else {
+    emailError = smtpConfiguration().message;
+  }
+  const { emailMessageId, ...response } = updated;
+  return { status: 200, body: { ...response, emailQueued, emailError } };
 }
 
 async function sendApplicationOtp(body, context) {
@@ -1078,7 +1240,7 @@ async function sendApplicationOtp(body, context) {
     LIMIT 1
   `).get(contact, contact);
   if (existing) fail(409, "An account or pending application already uses that email address.");
-  rateLimit(context.req, `application-otp:email:${hash(contact)}`, 3, 60 * 60 * 1000);
+  rateLimit(context.req, `application-otp:email:${hash(contact)}`, 5, 60 * 60 * 1000);
   const code = createApplicationOtp();
   const codeHash = hash(`${sessionHash}:email:${code}`);
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
@@ -1092,8 +1254,15 @@ async function sendApplicationOtp(body, context) {
         ...applicationOtpEmail({ name: verification.full_name, code, expiryMinutes: 10 }),
       });
     } catch (error) {
-      console.error("Application email OTP delivery failed", { error: error.code ?? "SMTP_DELIVERY_FAILED" });
-      fail(502, "The email verification code could not be delivered. Check the email address or try again later.");
+      const { safeCode, userMessage } = classifySmtpFailure(error);
+      console.error("Application email OTP delivery failed", { error: safeCode });
+      fail(502, `The email verification code could not be delivered. ${userMessage}`);
+    } finally {
+      try {
+        transport.close?.();
+      } catch (closeError) {
+        console.error("SMTP transport close failed", { error: closeError?.code ?? "SMTP_CLOSE_FAILED" });
+      }
     }
   }
   db.prepare("UPDATE application_verifications SET email = ?, email_code_hash = ?, email_expires_at = ?, email_verified_at = NULL, email_attempts = 0 WHERE session_hash = ?")
@@ -1280,7 +1449,7 @@ function createApplication(body, context) {
     for (const ceo of db.prepare("SELECT id FROM users WHERE role = 'ceo' AND active = 1").all()) {
       notifyUser(ceo.id, "application", "New registration application", `Application ${reference} from ${fullName} is ready for review.`);
     }
-    const ceoEmail = process.env.CEO_NOTIFICATION_EMAIL;
+    const ceoEmail = ceoNotificationEmailAddress();
     if (ceoEmail) {
       queueEmail(ceoEmail, "Registration application requires review", `A new application (${reference}) from ${fullName} is pending. Sign in at ${appUrl.origin} to review it.`);
     }
@@ -1288,17 +1457,18 @@ function createApplication(body, context) {
   });
 }
 
-function approveApplication(user, applicationId) {
+function approveApplication(user, applicationId, requestedEmployeeId) {
   requireRole(user, "ceo");
+  const normalizedRequestedId = typeof requestedEmployeeId === "string" ? requestedEmployeeId.trim().toUpperCase() : "";
+  if (normalizedRequestedId && !/^[A-Z0-9][A-Z0-9_-]{1,22}[A-Z0-9]$/.test(normalizedRequestedId)) {
+    fail(400, "Employee ID must be 3 to 24 characters using letters, numbers, hyphens, or underscores.");
+  }
+
   return withTransaction(() => {
     const application = db.prepare("SELECT * FROM employee_applications WHERE id = ?").get(applicationId);
     if (!application) fail(404, "Application not found.");
     if (application.status !== "pending") fail(409, "This application has already been reviewed.");
 
-    const currentYear = Number(currentDateInZone().slice(0, 4));
-    const existingIds = new Set(db.prepare("SELECT employee_id FROM employees WHERE employee_id LIKE ?")
-      .all(`MM-${currentYear}-%`).map((row) => row.employee_id));
-    const employeeId = makeAvailableCompanyEmployeeId(currentYear, existingIds);
     let departmentId = null;
     if (application.department) {
       db.prepare("INSERT OR IGNORE INTO departments(name) VALUES (?)").run(application.department);
@@ -1321,8 +1491,24 @@ function approveApplication(user, applicationId) {
       userRowId = Number(userResult.lastInsertRowid);
     }
 
+    let employeeId;
+    if (normalizedRequestedId) {
+      const conflict = db
+        .prepare("SELECT id, user_id, full_name FROM employees WHERE UPPER(employee_id) = ?")
+        .get(normalizedRequestedId);
+      if (conflict && conflict.user_id !== userRowId) {
+        fail(409, `Employee ID "${normalizedRequestedId}" is already assigned to ${conflict.full_name}.`);
+      }
+      employeeId = normalizedRequestedId;
+    } else {
+      const currentYear = Number(currentDateInZone().slice(0, 4));
+      const existingIds = new Set(db.prepare("SELECT employee_id FROM employees WHERE employee_id LIKE ?")
+        .all(`MM-${currentYear}-%`).map((row) => row.employee_id));
+      employeeId = makeAvailableCompanyEmployeeId(currentYear, existingIds);
+    }
+
     let employeeRowId;
-    const existingEmp = db.prepare("SELECT id FROM employees WHERE user_id = ? OR employee_id = ?").get(userRowId, employeeId);
+    const existingEmp = db.prepare("SELECT id FROM employees WHERE user_id = ?").get(userRowId);
     if (existingEmp) {
       db.prepare(`
     UPDATE employees SET
@@ -1881,6 +2067,11 @@ async function route(req, res, context, body, url) {
   if (method === "POST" && path === "/api/application-invitations") {
     return createApplicationInvitation(body, context);
   }
+  const invitationResendMatch = path.match(/^\/api\/application-invitations\/(\d+)\/resend$/);
+  if (method === "POST" && invitationResendMatch) {
+    const invitationId = requiredPositiveInteger(invitationResendMatch[1], "Invitation ID");
+    return await resendApplicationInvitation(invitationId, context);
+  }
   const invitationRevokeMatch = path.match(/^\/api\/application-invitations\/(\d+)\/revoke$/);
   if (method === "POST" && invitationRevokeMatch) {
     const user = requireUser(context);
@@ -2148,7 +2339,7 @@ async function route(req, res, context, body, url) {
     const user = requireUser(context);
     const id = requiredPositiveInteger(applicationAction[1], "Application ID");
     if (applicationAction[2] === "approve") {
-      const result = approveApplication(user, id);
+      const result = approveApplication(user, id, body.employeeId);
       void drainOutbox();
       return { status: 200, body: result };
     }
@@ -3021,17 +3212,40 @@ async function route(req, res, context, body, url) {
     const role = body.role;
     if (!["hr", "team_lead", "employee"].includes(role)) fail(400, "Role must be HR, Team Lead, or employee.");
     if (!db.prepare("SELECT id FROM teams WHERE id = ?").get(teamId) || !db.prepare("SELECT id FROM employees WHERE id = ?").get(employeeId)) fail(404, "Team or employee not found.");
-    const targetAccount = db.prepare("SELECT u.id AS user_id, u.role FROM employees e JOIN users u ON u.id = e.user_id WHERE e.id = ?").get(employeeId);
+    const targetAccount = db.prepare(`
+      SELECT u.id AS user_id, u.email, u.role, e.full_name AS fullName
+      FROM employees e JOIN users u ON u.id = e.user_id WHERE e.id = ?
+    `).get(employeeId);
     if (targetAccount?.role === "ceo") fail(400, "Cannot reassign or downgrade the CEO account via team assignment.");
+    const teamRow = db.prepare("SELECT name FROM teams WHERE id = ?").get(teamId);
+    const roleTitle = role === "hr" ? "HR" : role === "team_lead" ? "Team Lead" : "Employee";
+    let roleEmailMessageId = null;
     withTransaction(() => {
       db.prepare("DELETE FROM team_members WHERE employee_id = ?").run(employeeId);
       db.prepare("INSERT INTO team_members(team_id, employee_id) VALUES (?, ?)").run(teamId, employeeId);
       db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, targetAccount.user_id);
       db.prepare("DELETE FROM sessions WHERE user_id = ?").run(targetAccount.user_id);
       db.prepare("UPDATE employees SET team_id = ? WHERE id = ?").run(teamId, employeeId);
+      notifyUser(
+        targetAccount.user_id,
+        "access",
+        "Portal access updated",
+        `You have been assigned to ${teamRow?.name || "your team"} with ${roleTitle} access.`,
+      );
+      if (targetAccount.email) {
+        roleEmailMessageId = queueEmailMessage(
+          targetAccount.email,
+          `MetaMinds Pvt. Ltd. | ${roleTitle} Access Assigned`,
+          `Hello ${targetAccount.fullName},\n\nYour MetaMinds workspace access has been updated to ${roleTitle} for team "${teamRow?.name || "Assigned Team"}". Please sign in at ${appUrl.origin} to access your updated portal.\n`,
+        );
+      }
       audit(user.user_id, "team.member_assigned", "employee", employeeId);
     });
-    return { status: 200, body: { ok: true } };
+    let emailSent = false;
+    if (roleEmailMessageId) {
+      emailSent = await deliverOutboxMessageById(roleEmailMessageId);
+    }
+    return { status: 200, body: { ok: true, emailSent } };
   }
   if (path === "/api/tasks") {
     const user = requireUser(context);
@@ -3261,24 +3475,39 @@ async function route(req, res, context, body, url) {
   if (method === "GET" && path === "/api/settings") {
     const user = requireUser(context);
     requireRole(user, "ceo");
+    const mailConfig = smtpConfiguration();
+    const dbSmtp = readDbSmtpSettings();
+    const envSource = mailConfig.source === "env";
     return { status: 200, body: {
       settings: settingsObject(),
-      emailConfigured: smtpConfiguration().configured,
-      ceoNotificationConfigured: Boolean(process.env.CEO_NOTIFICATION_EMAIL),
+      emailConfigured: mailConfig.configured,
+      ceoNotificationConfigured: Boolean(ceoNotificationEmailAddress()),
       pendingEmails: db.prepare("SELECT COUNT(*) AS count FROM email_outbox WHERE status IN ('pending', 'sending')").get().count,
       failedEmails: db.prepare("SELECT COUNT(*) AS count FROM email_outbox WHERE status = 'failed'").get().count,
+      smtpConfig: {
+        source: mailConfig.source || "none",
+        host: envSource ? (process.env.SMTP_HOST?.trim() || "") : dbSmtp.host,
+        port: envSource ? (process.env.SMTP_PORT?.trim() || "587") : (dbSmtp.port || "587"),
+        secure: envSource ? process.env.SMTP_SECURE === "true" : dbSmtp.secure,
+        user: envSource ? (process.env.SMTP_USER?.trim() || "") : dbSmtp.user,
+        from: envSource ? (process.env.SMTP_FROM?.trim() || "") : dbSmtp.from,
+        hasPassword: envSource ? Boolean(process.env.SMTP_PASSWORD) : dbSmtp.hasPassword,
+        ceoNotificationEmail: ceoNotificationEmailAddress(),
+      },
       // payrollConfigured: false,
     } };
   }
   if (method === "POST" && path === "/api/settings") {
     const user = requireUser(context);
     requireRole(user, "ceo");
-    const allowed = new Set(["timezone", "scheduled_start", "scheduled_end", "expected_working_minutes", "absence_warning_hours", "attendance_policy_confirmed"]);
+    const allowed = new Set(["timezone", "scheduled_start", "scheduled_end", "expected_working_minutes", "absence_warning_hours", "attendance_policy_confirmed", "company_branch"]);
     withTransaction(() => {
     for (const [key, value] of Object.entries(body)) {
       if (!allowed.has(key) || typeof value !== "string") fail(400, "Settings contain an unsupported or invalid value.");
       const sanitized = value.trim();
-      if (key === "timezone") {
+      if (key === "company_branch") {
+        if (sanitized.length > 80) fail(400, "Company branch name must be 80 characters or fewer.");
+      } else if (key === "timezone") {
         try {
           new Intl.DateTimeFormat("en-US", { timeZone: sanitized });
         } catch {
@@ -3322,8 +3551,117 @@ async function route(req, res, context, body, url) {
     const mailConfiguration = smtpConfiguration();
     if (!mailConfiguration.configured) fail(503, mailConfiguration.message);
     const result = db.prepare("UPDATE email_outbox SET status = 'pending', attempts = 0, last_error = NULL WHERE status = 'failed'").run();
+    await drainOutbox();
     audit(user.user_id, "email.failed_messages_retried", "email_outbox", result.changes);
-    return { status: 200, body: { queued: result.changes } };
+    const pendingEmails = db.prepare("SELECT COUNT(*) AS count FROM email_outbox WHERE status IN ('pending', 'sending')").get().count;
+    const failedEmails = db.prepare("SELECT COUNT(*) AS count FROM email_outbox WHERE status = 'failed'").get().count;
+    return { status: 200, body: { queued: result.changes, pendingEmails, failedEmails } };
+  }
+  if (method === "POST" && path === "/api/settings/email/test") {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    const mailConfiguration = smtpConfiguration();
+    if (!mailConfiguration.configured) fail(503, mailConfiguration.message);
+    const targetRecipient = typeof body.recipient === "string" && body.recipient.trim()
+      ? getVerifiedEmail(body.recipient)
+      : user.email;
+    const transport = nodemailer.createTransport(mailConfiguration.transport);
+    try {
+      await transport.verify();
+      await transport.sendMail({
+        from: mailConfiguration.from,
+        to: targetRecipient,
+        subject: "MetaMinds Pvt. Ltd. | SMTP Test Email",
+        text: `This is a live SMTP verification message from MetaMinds People Portal (${appUrl.origin}). Registration invitations, email verification codes, approval notifications, and password resets are ready to send.`,
+      });
+      audit(user.user_id, "email.test_sent", "email_outbox", user.user_id);
+      return {
+        status: 200,
+        body: { ok: true, recipient: targetRecipient, message: `Test email sent successfully to ${targetRecipient}.` },
+      };
+    } catch (error) {
+      const { safeCode, userMessage } = classifySmtpFailure(error);
+      console.error("SMTP test delivery failed", { error: safeCode });
+      fail(502, userMessage);
+    } finally {
+      try {
+        transport.close?.();
+      } catch (closeError) {
+        console.error("SMTP transport close failed", { error: closeError?.code ?? "SMTP_CLOSE_FAILED" });
+      }
+    }
+  }
+  if (method === "POST" && path === "/api/settings/email/config") {
+    const user = requireUser(context);
+    requireRole(user, "ceo");
+    if (body.clear === true) {
+      withTransaction(() => {
+        for (const k of ["smtp_host", "smtp_port", "smtp_secure", "smtp_user", "smtp_from", "smtp_password_enc", "ceo_notification_email"]) {
+          db.prepare("DELETE FROM company_settings WHERE key = ?").run(k);
+        }
+        audit(user.user_id, "email.smtp_cleared", "company_settings", "smtp");
+      });
+      return { status: 200, body: { ok: true, emailConfigured: smtpConfiguration().configured } };
+    }
+    const hostInput = requiredString(body.host, "SMTP host", 180, 3);
+    const portInput = String(body.port ?? "587").trim();
+    const portNum = Number(portInput);
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) fail(400, "SMTP port must be between 1 and 65535.");
+    const secureInput = Boolean(body.secure);
+    const fromInput = getVerifiedEmail(body.from);
+    const userInput = typeof body.user === "string" ? body.user.trim().slice(0, 254) : "";
+    const passwordInput = typeof body.password === "string" ? body.password : "";
+    const ceoAlertInput = typeof body.ceoNotificationEmail === "string" && body.ceoNotificationEmail.trim()
+      ? getVerifiedEmail(body.ceoNotificationEmail)
+      : "";
+    const existingDb = readDbSmtpSettings();
+    const effectivePassword = passwordInput ? passwordInput : existingDb.password;
+    if (Boolean(userInput) !== Boolean(effectivePassword)) {
+      fail(400, "Enter both SMTP username/email and SMTP password (for Gmail, use a Google App Password).");
+    }
+    const candidateConfig = getSmtpConfiguration({
+      ...process.env,
+      SMTP_HOST: hostInput,
+      SMTP_PORT: String(portNum),
+      SMTP_SECURE: secureInput ? "true" : "false",
+      SMTP_USER: userInput,
+      SMTP_PASSWORD: effectivePassword,
+      SMTP_FROM: fromInput,
+    });
+    if (!candidateConfig.configured) {
+      fail(400, candidateConfig.message || "SMTP configuration is incomplete.");
+    }
+    const transport = nodemailer.createTransport(candidateConfig.transport);
+    try {
+      await transport.verify();
+    } catch (error) {
+      const { safeCode, userMessage } = classifySmtpFailure(error);
+      console.error("SMTP configuration verify failed", { error: safeCode });
+      fail(400, userMessage);
+    } finally {
+      try {
+        transport.close?.();
+      } catch {}
+    }
+    withTransaction(() => {
+      setSetting("smtp_host", hostInput);
+      setSetting("smtp_port", String(portNum));
+      setSetting("smtp_secure", secureInput ? "true" : "false");
+      setSetting("smtp_user", userInput);
+      setSetting("smtp_from", fromInput);
+      setSetting("smtp_password_enc", effectivePassword ? encryptPayload({ password: effectivePassword }) : "");
+      setSetting("ceo_notification_email", ceoAlertInput);
+      audit(user.user_id, "email.smtp_configured", "company_settings", "smtp");
+    });
+    await drainOutbox();
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        emailConfigured: true,
+        message: "SMTP verified and saved. Registration invitations, verification codes, and notifications are active.",
+      },
+    };
   }
   /* Payroll endpoints temporarily commented out
   if (path === "/api/payroll" || path === "/api/payroll/runs/generate" || path === "/api/payroll/runs/disburse") {
@@ -3515,6 +3853,11 @@ async function route(req, res, context, body, url) {
     const id = requiredPositiveInteger(body.id, "Notification ID");
     db.prepare("UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ?").run(timestamp(), id, user.user_id);
     return { status: 200, body: { ok: true } };
+  }
+  if (method === "POST" && path === "/api/notifications/read-all") {
+    const user = requireUser(context);
+    const result = db.prepare("UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL").run(timestamp(), user.user_id);
+    return { status: 200, body: { ok: true, cleared: result.changes } };
   }
   if (method === "GET" && path === "/api/audit") {
     const user = requireUser(context);

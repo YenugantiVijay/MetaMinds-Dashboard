@@ -811,3 +811,151 @@ test("Scenario 15 — CEO Overview late arrivals, work assigning, directory UI, 
   assert.ok(topbarBox && Math.abs(topbarBox.y) <= 1, `Expected img4-topbar to sit flush at y=0, got y=${topbarBox?.y}`);
   await page.getByRole("button", { name: "Close attendance detail" }).click();
 });
+
+test("Scenario 16 — Border arrow sidebar toggle, full-width recent attendance, leave hub, date lookup, and manual Employee ID", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // 1. Sidebar arrow toggle sits centered on the right vertical border and responds to ArrowLeft/ArrowRight
+  const collapseBtn = page.locator(".sidebar-collapse-btn");
+  await collapseBtn.waitFor({ state: "visible" });
+  const sidebarAside = page.locator("aside.sidebar");
+  const asideBox = await sidebarAside.boundingBox();
+  const btnBox = await collapseBtn.boundingBox();
+  assert.ok(asideBox && btnBox, "Expected sidebar and collapse button bounding boxes");
+  assert.ok(
+    Math.abs(btnBox.x + btnBox.width / 2 - (asideBox.x + asideBox.width)) <= 3,
+    `Expected collapse button centered on sidebar border line; btnCenter=${btnBox.x + btnBox.width / 2}, border=${asideBox.x + asideBox.width}`
+  );
+
+  await collapseBtn.focus();
+  await page.keyboard.press("ArrowLeft");
+  await page.waitForTimeout(250);
+  assert.equal(await collapseBtn.getAttribute("aria-expanded"), "false");
+  const collapsedAsideBox = await sidebarAside.boundingBox();
+  const collapsedBtnBox = await collapseBtn.boundingBox();
+  assert.ok(collapsedAsideBox && collapsedBtnBox);
+  assert.ok(
+    Math.abs(collapsedBtnBox.x + collapsedBtnBox.width / 2 - (collapsedAsideBox.x + collapsedAsideBox.width)) <= 3,
+    "Expected collapse button to remain centered on border line when collapsed"
+  );
+  await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(250);
+  assert.equal(await collapseBtn.getAttribute("aria-expanded"), "true");
+
+  // 2. CEO Manual Employee ID assignment on Applications modal
+  db.prepare(`
+    INSERT INTO employee_applications(
+      reference, full_name, first_name, last_name, email, mobile, phone, employment_type,
+      position, department, proposed_joining_date, education, status, privacy_acknowledged_at,
+      email_verified_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', datetime('now'), datetime('now'))
+  `).run(
+    "APP-MANUAL-99",
+    "Kavya Iyer",
+    "Kavya",
+    "Iyer",
+    "kavya.iyer@example.test",
+    "+91 98111 22233",
+    "+91 98111 22233",
+    "employee",
+    "Systems Analyst",
+    "Engineering",
+    "2026-11-10",
+    "B.Tech Computer Science"
+  );
+  await page.locator(".side-nav button:has-text('Applications')").first().click();
+  await page.locator("button[aria-label='Open application for Kavya Iyer']").click();
+  const customIdInput = page.getByLabel(/Custom Employee ID/i);
+  await customIdInput.waitFor({ state: "visible" });
+  await customIdInput.fill("MM-2026-8888");
+  await capture("16_ceo_manual_emp_id_modal.png");
+  await page.getByRole("button", { name: /Approve & Provision Employee ID/i }).click();
+  await page.locator(".modal-details").getByText("MM-2026-8888").waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+
+  // 3. Switch back to Employee Overview and verify Recent attendance, Leave hub, and Avg. Work Hours date lookup
+  await page.locator(".sidebar-logout").click();
+  await page.click("#login-identifier");
+  await page.fill("#login-identifier", "worker@metaminds.local");
+  await page.click("#login-password");
+  await page.fill("#login-password", "Employee@SecurePassword123!");
+  await page.click("button[type='submit']");
+  await page.waitForSelector(".profile-panel", { timeout: 10000 });
+
+  // Recent attendance shows all 6 columns cleanly without horizontal clipping
+  const ownBoard = page.locator(".attendance-board.attendance-board-own");
+  await ownBoard.waitFor({ state: "visible" });
+  assert.equal(await ownBoard.locator("[role='columnheader']:has-text('Staff member')").count(), 0);
+  for (const col of ["Date", "Shift Timeline", "Check in", "Check out", "Duration", "Progress"]) {
+    await ownBoard.locator(`[role='columnheader']:has-text('${col}')`).waitFor({ state: "visible" });
+  }
+  const boardMetrics = await ownBoard.evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  assert.ok(
+    boardMetrics.scrollWidth <= boardMetrics.clientWidth + 2,
+    `Expected Recent attendance board to fit without horizontal clipping: ${JSON.stringify(boardMetrics)}`
+  );
+
+  // Redesigned Leave requests card displays Paid quota banner
+  await page.locator(".leave-overview-card .leave-quota-banner").waitFor({ state: "visible" });
+  await page.getByText(/days remaining of 25 paid days/i).waitFor({ state: "visible" });
+
+  // Avg. Work Hours date lookup: select Nov 3 (540m = 9h 00m seeded in Scenario 5)
+  await page.locator("button[aria-label='Check attendance for date']").click();
+  await page.locator(".cal-day-cell.cal-day-current:not(:disabled) span").filter({ hasText: /^3$/ }).click();
+  const lookupBar = page.locator(".chart-date-lookup-bar");
+  await lookupBar.waitFor({ state: "visible" });
+  const lookupText = await lookupBar.innerText();
+  assert.ok(lookupText.includes("Nov 3, 2026") || lookupText.includes("03 Nov 2026"), `Unexpected lookup date: ${lookupText}`);
+  assert.ok(lookupText.includes("9h 00m"), `Expected 9h 00m for Nov 3, got: ${lookupText}`);
+
+  await capture("17_employee_overview_recent_and_date_lookup.png");
+
+  // Reset date filter with Today button
+  await page.locator(".chart-date-reset").click();
+  await lookupBar.waitFor({ state: "hidden" });
+});
+
+test("Scenario 17 — Modern Topbar, live Bell Notifications & Mark All Read, KPI card hovers, Company Work & Settings SMTP UI", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator(".sidebar-logout").click();
+  await page.click("#login-identifier");
+  await page.fill("#login-identifier", "ceo@metaminds.local");
+  await page.click("#login-password");
+  await page.fill("#login-password", "Admin@SecurePassword123!");
+  await page.click("button[type='submit']");
+  await page.getByRole("heading", { name: /Good / }).waitFor({ state: "visible" });
+
+  // Verify Topbar role & branch pills + mail readiness + notification unread counter
+  await page.locator(".topbar-portal-pill:has-text('Executive Portal')").waitFor({ state: "visible" });
+  await page.locator(".topbar-ctx-chip:has-text('Head Office')").waitFor({ state: "visible" });
+  await page.locator(".topbar-mail-chip:has-text('Mail Ready')").waitFor({ state: "visible" });
+
+  // Seed an unread CEO notification and verify bell counter renders & Mark All Read clears it
+  db.prepare("INSERT INTO notifications(user_id, category, title, message) VALUES (1, 'application', 'Review pending item', 'New update waiting in Applications.')").run();
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  const badge = page.locator(".notification-badge-count");
+  await badge.waitFor({ state: "visible" });
+  await capture("18_ceo_overview_modern_topbar_and_cards.png");
+
+  await page.locator(".topbar-bell-btn").click();
+  await page.locator(".notification-read-all").waitFor({ state: "visible" });
+  await page.locator(".notification-read-all").click();
+  await badge.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Close notifications" }).click();
+
+  // Verify modern Company Work workspace layout
+  await page.locator(".side-nav button:has-text('Team Work')").click();
+  await page.locator(".team-work-workspace").waitFor({ state: "visible" });
+  await page.locator(".tw-priority-pills .tw-priority-pill.is-high").click();
+  assert.equal(await page.locator(".tw-priority-pills .tw-priority-pill.is-high").getAttribute("aria-checked"), "true");
+  await capture("19_company_work_redesigned.png");
+
+  // Verify Settings page SMTP configuration panel & branch field
+  await page.locator(".sidebar-footer button:has-text('Settings'), .sidebar-footer .sidebar-action:has-text('Settings')").click();
+  await page.locator(".smtp-setup-card").waitFor({ state: "visible" });
+  await capture("20_settings_smtp_setup.png");
+});

@@ -17,6 +17,15 @@ export function SettingsPage({ notify }: SettingsPageProps) {
   const [ceoNotificationConfigured, setCeoNotificationConfigured] = useState(false);
   const [pendingEmails, setPendingEmails] = useState(0);
   const [failedEmails, setFailedEmails] = useState(0);
+  const [smtpSource, setSmtpSource] = useState<"env" | "database" | "none">("none");
+  const [smtpHost, setSmtpHost] = useState("");
+  const [smtpPort, setSmtpPort] = useState("587");
+  const [smtpSecure, setSmtpSecure] = useState(false);
+  const [smtpUser, setSmtpUser] = useState("");
+  const [smtpFrom, setSmtpFrom] = useState("");
+  const [smtpPassword, setSmtpPassword] = useState("");
+  const [smtpHasPassword, setSmtpHasPassword] = useState(false);
+  const [ceoAlertEmail, setCeoAlertEmail] = useState("");
   const [holidays, setHolidays] = useState<Array<{
     id: number; holidayDate: string; name: string;
     kind?: "government" | "ceo" | "legacy";
@@ -32,6 +41,8 @@ export function SettingsPage({ notify }: SettingsPageProps) {
   const [holidayName, setHolidayName] = useState("");
   const [holidayBusy, setHolidayBusy] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [emailActionBusy, setEmailActionBusy] = useState(false);
+  const [testEmailRecipient, setTestEmailRecipient] = useState("");
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -43,6 +54,16 @@ export function SettingsPage({ notify }: SettingsPageProps) {
           ceoNotificationConfigured: boolean;
           pendingEmails: number;
           failedEmails: number;
+          smtpConfig?: {
+            source: "env" | "database" | "none";
+            host: string;
+            port: string;
+            secure: boolean;
+            user: string;
+            from: string;
+            hasPassword: boolean;
+            ceoNotificationEmail: string;
+          };
         }>("/api/settings"),
         api<{
           today: string;
@@ -60,6 +81,16 @@ export function SettingsPage({ notify }: SettingsPageProps) {
       setCeoNotificationConfigured(result.ceoNotificationConfigured);
       setPendingEmails(result.pendingEmails);
       setFailedEmails(result.failedEmails);
+      if (result.smtpConfig) {
+        setSmtpSource(result.smtpConfig.source);
+        setSmtpHost(result.smtpConfig.host);
+        setSmtpPort(result.smtpConfig.port || "587");
+        setSmtpSecure(result.smtpConfig.secure);
+        setSmtpUser(result.smtpConfig.user);
+        setSmtpFrom(result.smtpConfig.from);
+        setSmtpHasPassword(result.smtpConfig.hasPassword);
+        setCeoAlertEmail(result.smtpConfig.ceoNotificationEmail || "");
+      }
     } catch (error) {
       notify(error instanceof Error ? error.message : "Could not load settings.", "error");
     } finally {
@@ -85,6 +116,7 @@ export function SettingsPage({ notify }: SettingsPageProps) {
         method: "POST",
         body: JSON.stringify({
           timezone: settings.timezone,
+          company_branch: settings.company_branch || "Head Office",
           scheduled_start: settings.scheduled_start || "10:00",
           scheduled_end: settings.scheduled_end || "18:00",
           expected_working_minutes: attendancePolicyConfirmed ? settings.expected_working_minutes : "",
@@ -167,6 +199,75 @@ export function SettingsPage({ notify }: SettingsPageProps) {
     } finally { setHolidayBusy(false); }
   }
 
+  function applyGmailPreset() {
+    setSmtpHost("smtp.gmail.com");
+    setSmtpPort("465");
+    setSmtpSecure(true);
+    if (!smtpFrom.trim() && smtpUser.trim()) setSmtpFrom(smtpUser.trim());
+    notify("Gmail SSL preset applied. Enter your Gmail address and 16-character Google App Password, then click Save & Verify SMTP.");
+  }
+
+  async function saveSmtpSettings() {
+    setEmailActionBusy(true);
+    try {
+      const result = await api<{ message: string }>("/api/settings/email/config", {
+        method: "POST",
+        body: JSON.stringify({
+          host: smtpHost,
+          port: smtpPort,
+          secure: smtpSecure,
+          user: smtpUser,
+          from: smtpFrom || smtpUser,
+          password: smtpPassword,
+          ceoNotificationEmail: ceoAlertEmail,
+        }),
+      });
+      setSmtpPassword("");
+      notify(result.message);
+      await load();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not save SMTP settings.", "error");
+    } finally {
+      setEmailActionBusy(false);
+    }
+  }
+
+  async function sendTestEmail() {
+    setEmailActionBusy(true);
+    try {
+      const result = await api<{ message: string }>("/api/settings/email/test", {
+        method: "POST",
+        body: JSON.stringify(testEmailRecipient.trim() ? { recipient: testEmailRecipient.trim() } : {}),
+      });
+      notify(result.message);
+      await load();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Test email failed.", "error");
+    } finally {
+      setEmailActionBusy(false);
+    }
+  }
+
+  async function retryFailedEmails() {
+    setEmailActionBusy(true);
+    try {
+      const result = await api<{ queued: number; pendingEmails: number; failedEmails: number }>("/api/settings/email/retry", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      notify(
+        result.failedEmails === 0
+          ? `Retried ${result.queued} queued email(s) successfully.`
+          : `Retried ${result.queued} email(s); ${result.pendingEmails} pending, ${result.failedEmails} failed.`,
+      );
+      await load();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not retry queued emails.", "error");
+    } finally {
+      setEmailActionBusy(false);
+    }
+  }
+
   const upcomingHolidays = holidays.filter((item) => !companyToday || item.holidayDate >= companyToday);
 
   if (loading) return <LoadingState />;
@@ -205,6 +306,16 @@ export function SettingsPage({ notify }: SettingsPageProps) {
             </div>
           )}
           <div className="settings-grid">
+            <label>
+              Branch / Office location
+              <input
+                maxLength={80}
+                value={settings.company_branch || "Head Office"}
+                onChange={(event) => change("company_branch", event.target.value)}
+                placeholder="e.g. Hyderabad HQ"
+              />
+              <small>Shown in portal headers across active sessions.</small>
+            </label>
             <label>
               Company timezone
               <input
@@ -433,7 +544,144 @@ export function SettingsPage({ notify }: SettingsPageProps) {
             <div>
               <span className={`status-dot ${ceoNotificationConfigured ? "dot-enabled" : ""}`} />
               <strong>{ceoNotificationConfigured ? "CEO email configured" : "CEO email not configured"}</strong>
-              <small>Set CEO_NOTIFICATION_EMAIL to receive new application email alerts.</small>
+              <small>Receives new registration alerts when an applicant submits onboarding documents.</small>
+            </div>
+          </div>
+          <div className="smtp-setup-card">
+            <div className="smtp-setup-head">
+              <div>
+                <strong>SMTP Mail Server Setup</strong>
+                <small>
+                  {smtpSource === "env"
+                    ? "Loaded from server .env variables."
+                    : smtpSource === "database"
+                    ? "Encrypted and saved in portal settings."
+                    : "Configure Gmail or any SMTP provider below so registration links, OTP codes, and role notices email immediately."}
+                </small>
+              </div>
+              <Button type="button" variant="quiet" disabled={smtpSource === "env"} onClick={applyGmailPreset}>
+                Use Gmail Preset (465 SSL)
+              </Button>
+            </div>
+            <div className="settings-grid">
+              <label>
+                SMTP host
+                <input
+                  value={smtpHost}
+                  disabled={smtpSource === "env"}
+                  onChange={(event) => setSmtpHost(event.target.value)}
+                  placeholder="smtp.gmail.com"
+                />
+              </label>
+              <label>
+                SMTP port
+                <input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={smtpPort}
+                  disabled={smtpSource === "env"}
+                  onChange={(event) => setSmtpPort(event.target.value)}
+                  placeholder="465"
+                />
+              </label>
+              <label>
+                SMTP username / email
+                <input
+                  type="email"
+                  value={smtpUser}
+                  disabled={smtpSource === "env"}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setSmtpUser(next);
+                    if (!smtpFrom || smtpFrom === smtpUser) setSmtpFrom(next);
+                  }}
+                  placeholder="notifications@yourcompany.com"
+                />
+              </label>
+              <label>
+                SMTP App Password / Password
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={smtpPassword}
+                  disabled={smtpSource === "env"}
+                  onChange={(event) => setSmtpPassword(event.target.value)}
+                  placeholder={smtpHasPassword ? "•••••••••••• (saved — leave blank to keep)" : "16-char Google App Password"}
+                />
+              </label>
+              <label>
+                From email address
+                <input
+                  type="email"
+                  value={smtpFrom}
+                  disabled={smtpSource === "env"}
+                  onChange={(event) => setSmtpFrom(event.target.value)}
+                  placeholder="notifications@yourcompany.com"
+                />
+              </label>
+              <label>
+                CEO alert email (optional)
+                <input
+                  type="email"
+                  value={ceoAlertEmail}
+                  disabled={smtpSource === "env"}
+                  onChange={(event) => setCeoAlertEmail(event.target.value)}
+                  placeholder="ceo@yourcompany.com"
+                />
+              </label>
+              <label className="full-width consent-row">
+                <input
+                  type="checkbox"
+                  checked={smtpSecure}
+                  disabled={smtpSource === "env"}
+                  onChange={(event) => setSmtpSecure(event.target.checked)}
+                />
+                <span>Use implicit SSL/TLS (check this for port 465 / Gmail; uncheck for STARTTLS on port 587).</span>
+              </label>
+            </div>
+            {smtpSource !== "env" && (
+              <div className="hub-save-actions" style={{ marginTop: "12px" }}>
+                <Button
+                  type="button"
+                  disabled={emailActionBusy || !smtpHost.trim() || !(smtpFrom.trim() || smtpUser.trim())}
+                  onClick={() => void saveSmtpSettings()}
+                >
+                  {emailActionBusy ? "Verifying SMTP…" : "Save & Verify SMTP"}
+                </Button>
+              </div>
+            )}
+          </div>
+          <div className="settings-grid" style={{ marginTop: "14px" }}>
+            <label>
+              Verify live SMTP delivery
+              <input
+                type="email"
+                maxLength={254}
+                value={testEmailRecipient}
+                onChange={(event) => setTestEmailRecipient(event.target.value)}
+                placeholder="Test recipient (blank uses CEO sign-in email)"
+              />
+            </label>
+            <div className="hub-save-actions" style={{ alignItems: "flex-end", paddingBottom: "2px" }}>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={!emailConfigured || emailActionBusy}
+                onClick={() => void sendTestEmail()}
+              >
+                {emailActionBusy ? "Testing…" : "Send test email"}
+              </Button>
+              {failedEmails > 0 && (
+                <Button
+                  type="button"
+                  variant="quiet"
+                  disabled={!emailConfigured || emailActionBusy}
+                  onClick={() => void retryFailedEmails()}
+                >
+                  Retry {failedEmails} failed
+                </Button>
+              )}
             </div>
           </div>
           <p className="settings-footnote">

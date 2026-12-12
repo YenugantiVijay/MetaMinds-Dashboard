@@ -26,8 +26,9 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingState } from "../../components/ui/LoadingState";
 import { StatusPill } from "../../components/ui/StatusPill";
 import { UserAvatar } from "../../components/ui/UserAvatar";
-import { WorkHoursLollipopChart, type WorkHoursItem } from "../../WorkHoursLollipopChart";
+import { WorkHoursLollipopChart, type WorkHoursDateDetail, type WorkHoursItem } from "../../WorkHoursLollipopChart";
 import { AttendanceReportCard, type AttendanceDayItem, type AttendanceReportStatus } from "../../AttendanceReportCard";
+import { classifyIndianCalendarDay } from "../../utils/indianCalendar";
 import { CheckOutModal } from "../attendance/CheckOutModal";
 import { PendingAutoReport } from "../attendance/PendingAutoReport";
 import type { CheckoutReason } from "../../types";
@@ -256,6 +257,39 @@ function OverviewCharts({
   isWorkingDay,
   dayPolicy,
 }: OverviewChartsProps) {
+  const [selectedDate, setSelectedDate] = useState("");
+  const [holidayMap, setHolidayMap] = useState<Map<string, string>>(() => new Map());
+  const [fetchedMonths, setFetchedMonths] = useState<Record<string, Attendance[]>>({});
+
+  useEffect(() => {
+    let active = true;
+    api<Array<{ holidayDate: string; name: string }>>("/api/company-holidays")
+      .then((holidays) => {
+        if (!active) return;
+        setHolidayMap(new Map(holidays.map((holiday) => [holiday.holidayDate, holiday.name])));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!selectedDate) return;
+    const month = selectedDate.slice(0, 7);
+    if (fetchedMonths[month]) return;
+    let active = true;
+    api<Attendance[]>(`/api/attendance?month=${month}`)
+      .then((records) => {
+        if (!active) return;
+        setFetchedMonths((prev) => ({ ...prev, [month]: records }));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [selectedDate, fetchedMonths]);
+
   const trend = data?.attendanceTrend ?? [];
   const report = data?.attendanceReport ?? [];
   const targetConfigured = data?.settings?.attendance_policy_confirmed === "true";
@@ -266,19 +300,21 @@ function OverviewCharts({
   const activeToday = data?.today || new Date().toISOString().slice(0, 10);
   const trendMap = new Map(trend.map((item) => [item.date, item]));
   const reportMap = new Map(report.map((item) => [item.date, item]));
+  const extraRecordsMap = new Map<string, Attendance>();
+  for (const monthRecords of Object.values(fetchedMonths)) {
+    for (const rec of monthRecords) {
+      extraRecordsMap.set(rec.date, rec);
+    }
+  }
 
-  // Daily View: Last 6 calendar days strictly up to activeToday using deterministic UTC arithmetic
-  const dailyRows: WorkHoursItem[] = Array.from({ length: 6 }, (_, index) => {
-    const offset = 5 - index;
-    const d = new Date(`${activeToday}T00:00:00Z`);
-    d.setUTCDate(d.getUTCDate() - offset);
-    const dayKey = d.toISOString().slice(0, 10);
+  function buildDayRow(dayKey: string): WorkHoursItem {
+    const d = new Date(`${dayKey}T00:00:00Z`);
     const isToday = dayKey === activeToday;
-
     const trendItem = trendMap.get(dayKey);
+    const extraItem = extraRecordsMap.get(dayKey);
     const reportItem = reportMap.get(dayKey);
 
-    let mins = trendItem?.averageMinutes ?? null;
+    let mins = trendItem?.averageMinutes ?? extraItem?.workedMinutes ?? null;
     if (isToday) {
       mins = (isWorking || isOnBreak || isCompleted || (liveElapsedMinutes > 0))
         ? (employeeAttendance?.workedMinutes ?? liveElapsedMinutes)
@@ -288,7 +324,9 @@ function OverviewCharts({
     const hasRecord = mins !== null && mins > 0;
     const hours = mins !== null ? Math.round((mins / 60) * 100) / 100 : 0;
 
-    let status: WorkHoursItem["status"] = "no_record";
+    let status: WorkHoursItem["status"] = hasRecord ? "completed" : "no_record";
+    let holidayName: string | null = reportItem?.holidayName ?? (isToday ? dayPolicy?.holidayName ?? null : null);
+
     if (isToday) {
       if (isWorking) status = "active";
       else if (isOnBreak) status = "on_break";
@@ -300,6 +338,12 @@ function OverviewCharts({
       if (reportItem.status === "completed") status = "completed";
       else if (reportItem.status === "weekly_off") status = "weekly_off";
       else if (reportItem.status === "company_holiday") status = "company_holiday";
+    } else if (!hasRecord) {
+      const calInfo = classifyIndianCalendarDay(dayKey, holidayMap);
+      if (calInfo.isOff) {
+        status = calInfo.offReason === "holiday" ? "company_holiday" : "weekly_off";
+        holidayName = calInfo.holidayName;
+      }
     }
 
     return {
@@ -314,13 +358,35 @@ function OverviewCharts({
       initial: new Intl.DateTimeFormat("en", { weekday: "narrow", timeZone: "UTC" }).format(d),
       hours,
       workedMinutes: mins,
-      breakMinutes: trendItem?.breakMinutes ?? (isToday ? employeeAttendance?.breakMinutes : 0),
+      breakMinutes: trendItem?.breakMinutes ?? extraItem?.breakMinutes ?? (isToday ? employeeAttendance?.breakMinutes : 0),
       status,
       isToday,
       hasRecord,
-      holidayName: reportItem?.holidayName ?? (isToday ? dayPolicy?.holidayName : null),
+      holidayName,
     };
-  });
+  }
+
+  function buildSixDayWindow(windowEndKey: string): WorkHoursItem[] {
+    return Array.from({ length: 6 }, (_, index) => {
+      const offset = 5 - index;
+      const d = new Date(`${windowEndKey}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() - offset);
+      return buildDayRow(d.toISOString().slice(0, 10));
+    });
+  }
+
+  // Latest 6 calendar days strictly up to activeToday for the Attendance Report panel
+  const dailyRows = buildSixDayWindow(activeToday);
+
+  // If employee inspects a specific older date, center/frame the 6-day Daily chart around that date
+  const chartEndKey = (() => {
+    if (!selectedDate || selectedDate >= dailyRows[0].id) return activeToday;
+    const candidate = new Date(`${selectedDate}T00:00:00Z`);
+    candidate.setUTCDate(candidate.getUTCDate() + 2);
+    const candidateIso = candidate.toISOString().slice(0, 10);
+    return candidateIso > activeToday ? activeToday : candidateIso;
+  })();
+  const lookupDailyRows = chartEndKey === activeToday ? dailyRows : buildSixDayWindow(chartEndKey);
 
   // Weekly View: 6 weekly windows up to activeToday
   const weeklyRows: WorkHoursItem[] = Array.from({ length: 6 }, (_, index) => {
@@ -404,7 +470,63 @@ function OverviewCharts({
     };
   });
 
-  const workChartRows = chartPeriod === "daily" ? dailyRows : chartPeriod === "weekly" ? weeklyRows : monthlyRows;
+  const workChartRows = chartPeriod === "daily" ? lookupDailyRows : chartPeriod === "weekly" ? weeklyRows : monthlyRows;
+
+  const selectedDateDetail: WorkHoursDateDetail | null = (() => {
+    if (!selectedDate) return null;
+    const dayRow = buildDayRow(selectedDate);
+    const isToday = selectedDate === activeToday;
+    const trendItem = trendMap.get(selectedDate);
+    const extraItem = extraRecordsMap.get(selectedDate);
+    const checkIn = (isToday ? employeeAttendance?.checkIn : null) ?? trendItem?.checkIn ?? extraItem?.checkIn ?? null;
+    const checkOut = (isToday ? employeeAttendance?.checkOut : null) ?? trendItem?.checkOut ?? extraItem?.checkOut ?? null;
+    const breakMinutes = dayRow.breakMinutes ?? 0;
+
+    let statusLabel = "No check-in recorded";
+    let tone: WorkHoursDateDetail["tone"] = "muted";
+    if (dayRow.status === "active") {
+      statusLabel = "Active session";
+      tone = "success";
+    } else if (dayRow.status === "on_break") {
+      statusLabel = "On break";
+      tone = "warning";
+    } else if (dayRow.status === "completed" || dayRow.hasRecord) {
+      statusLabel = "Completed";
+      tone = "success";
+    } else if (dayRow.status === "weekly_off") {
+      statusLabel = dayRow.holidayName || "Weekly off";
+      tone = "info";
+    } else if (dayRow.status === "company_holiday") {
+      statusLabel = dayRow.holidayName || "Company holiday";
+      tone = "info";
+    }
+
+    const fullDateText = new Intl.DateTimeFormat("en", {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      timeZone: "UTC",
+    }).format(new Date(`${selectedDate}T00:00:00Z`));
+
+    return {
+      date: selectedDate,
+      fullLabel: fullDateText,
+      checkIn,
+      checkOut,
+      workedMinutes: dayRow.workedMinutes,
+      breakMinutes,
+      statusLabel,
+      tone,
+    };
+  })();
+
+  function handleDateLookup(nextDate: string) {
+    setSelectedDate(nextDate);
+    if (nextDate && chartPeriod !== "daily") {
+      onPeriodChange("daily");
+    }
+  }
 
   // Attendance Card Data matching real statuses and targets
   const attendanceCardData: AttendanceDayItem[] = dailyRows.map((day) => {
@@ -448,6 +570,11 @@ function OverviewCharts({
         onPeriodChange={onPeriodChange}
         liveData={isWorking || isOnBreak || liveElapsedMinutes > 0}
         data={workChartRows}
+        selectedDate={selectedDate}
+        onSelectDate={handleDateLookup}
+        maxDate={activeToday}
+        dateDetail={selectedDateDetail}
+        timezone={data?.settings?.timezone}
       />
 
       <AttendanceReportCard
@@ -652,6 +779,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             detail={`${data?.interns ?? 0} active interns`}
             icon={<Users size={20} />}
             tone="tone-blue"
+            onClick={() => onNavigate("employees")}
           />
           <StatCard
             label="Present today"
@@ -659,6 +787,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             detail="Recorded check-ins"
             icon={<Activity size={20} />}
             tone="tone-green"
+            onClick={() => onNavigate("attendance")}
           />
           <StatCard
             label="Late arrivals"
@@ -674,6 +803,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             detail="Awaiting CEO review"
             icon={<FileCheck2 size={20} />}
             tone="tone-purple"
+            onClick={user.role === "ceo" ? () => onNavigate("applications") : undefined}
           />
           <StatCard
             label="Leave requests"
@@ -681,6 +811,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             detail="Pending approval"
             icon={<CalendarDays size={20} />}
             tone="tone-amber"
+            onClick={user.role === "ceo" ? () => onNavigate("leave") : undefined}
           />
         </div>
         <AttendanceAnalyticsChart people={data?.activePeople ?? []} />
@@ -865,6 +996,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             detail="Active assigned accounts"
             icon={<Users size={20} />}
             tone="tone-blue"
+            onClick={() => onNavigate("employees")}
           />
           <StatCard
             label="Present today"
@@ -872,6 +1004,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             detail="Server-recorded check-ins"
             icon={<Activity size={20} />}
             tone="tone-green"
+            onClick={() => onNavigate("attendance")}
           />
           <StatCard
             label="Pending leave"
@@ -879,6 +1012,7 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
             detail="Requests for your team"
             icon={<CalendarDays size={20} />}
             tone="tone-purple"
+            onClick={() => onNavigate("leave")}
           />
         </div>
         <AttendanceAnalyticsChart people={data?.activePeople ?? []} />
@@ -1233,74 +1367,147 @@ export function Overview({ user, notify, onNavigate }: OverviewProps) {
         onConfirmBreak={handleStartBreak}
         onConfirmCheckout={handleCheckoutConfirm}
       />
-      {data?.today && (
-        <FutureEventsCard
-          user={user}
-          notify={notify}
-          today={data.today}
-        />
-      )}
-      <div className="overview-grid lower-grid">
-        <section className="panel">
-          <div className="panel-heading">
-            <div>
-              <h2>Recent attendance</h2>
-              <p>Your latest recorded workdays</p>
-            </div>
-            <button className="text-button" onClick={() => onNavigate("attendance")}>
-              View history <ArrowUpRight size={14} />
-            </button>
+      <section className="panel attendance-board-panel" style={{ marginBottom: "16px" }}>
+        <div className="panel-heading">
+          <div>
+            <h2>Recent attendance</h2>
+            <p>Your latest recorded workdays</p>
           </div>
-          {data?.recentAttendance?.length ? (
-            <AttendanceTable
-              rows={data.recentAttendance}
-              own
-              timezone={data?.settings?.timezone}
-              ownName={user.name}
-              ownEmployeeId={user.employeeId}
-              ownPosition={user.position}
-              ownPhotoUrl={user.photoUrl}
-              expectedMinutes={Number(data?.settings?.expected_working_minutes) || 480}
-            />
-          ) : (
-            <EmptyState
-              title="No attendance records yet"
-              detail="Your check-ins will appear here."
-            />
-          )}
-        </section>
-        <section className="panel">
+          <button className="text-button" onClick={() => onNavigate("attendance")}>
+            View history <ArrowUpRight size={14} />
+          </button>
+        </div>
+        {data?.recentAttendance?.length ? (
+          <AttendanceTable
+            rows={data.recentAttendance}
+            own
+            timezone={data?.settings?.timezone}
+            ownName={user.name}
+            ownEmployeeId={user.employeeId}
+            ownPosition={user.position}
+            ownPhotoUrl={user.photoUrl}
+            expectedMinutes={Number(data?.settings?.expected_working_minutes) || 480}
+          />
+        ) : (
+          <EmptyState
+            title="No attendance records yet"
+            detail="Your check-ins will appear here."
+          />
+        )}
+      </section>
+      <div className="overview-grid lower-grid">
+        {data?.today ? (
+          <FutureEventsCard
+            user={user}
+            notify={notify}
+            today={data.today}
+          />
+        ) : (
+          <div />
+        )}
+        <section className="panel leave-overview-card">
           <div className="panel-heading">
             <div>
               <h2>Leave requests</h2>
-              <p>{data?.pendingLeaves ?? 0} awaiting review</p>
+              <p>
+                {data?.pendingLeaves ?? 0} awaiting review
+                {data?.leaves?.length
+                  ? ` · ${data.leaves.filter((l) => l.status === "approved").length} approved`
+                  : ""}
+              </p>
             </div>
             <button className="text-button" onClick={() => onNavigate("leave")}>
               Manage leave <ArrowUpRight size={14} />
             </button>
           </div>
-          {data?.leaves?.length ? (
-            <div className="recent-list">
-              {data.leaves.slice(0, 4).map((leave, index) => (
-                <div className="recent-row" key={`${leave.startDate}-${index}`}>
-                  <span className="recent-avatar recent-avatar-purple">
-                    <CalendarDays size={15} />
-                  </span>
-                  <span className="recent-meta">
-                    <strong>{leave.leaveType}</strong>
-                    <small>
-                      {formatDate(leave.startDate)} – {formatDate(leave.endDate)}
-                    </small>
-                  </span>
-                  <StatusPill status={leave.status} />
+
+          {data?.leaveBalance && (
+            <div className="leave-quota-banner" aria-label="Paid leave allowance">
+              <div className="leave-quota-top">
+                <div className="leave-quota-metric">
+                  <strong>{data.leaveBalance.remaining}</strong>
+                  <span>days remaining of {data.leaveBalance.entitled} paid days</span>
                 </div>
-              ))}
+                <div className="leave-quota-pills">
+                  <span className="leave-kpi-chip is-used">Used {data.leaveBalance.used}d</span>
+                  <span className="leave-kpi-chip is-pending">Pending {data?.pendingLeaves ?? 0}</span>
+                </div>
+              </div>
+              <div className="leave-quota-track" aria-hidden="true">
+                <span
+                  className="leave-quota-fill"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round(
+                        ((data.leaveBalance.used || 0) / Math.max(1, data.leaveBalance.entitled)) * 100,
+                      ),
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {data?.leaves?.length ? (
+            <div className="leave-timeline-list">
+              {data.leaves.slice(0, 4).map((leave, index) => {
+                const payLabel =
+                  leave.payTreatment === "half_pay"
+                    ? "Half pay"
+                    : leave.payTreatment === "unpaid"
+                      ? "Unpaid"
+                      : "Full pay";
+                return (
+                  <div
+                    className={`leave-timeline-item is-${leave.status}`}
+                    key={leave.id || `${leave.startDate}-${index}`}
+                  >
+                    <div className="leave-timeline-main">
+                      <div className="leave-timeline-title-row">
+                        <strong>{leave.leaveType}</strong>
+                        <span className="leave-timeline-meta-chips">
+                          {typeof leave.workingDays === "number" && leave.workingDays > 0 && (
+                            <span className="leave-mini-chip">{leave.workingDays}d</span>
+                          )}
+                          <span className="leave-mini-chip">{payLabel}</span>
+                        </span>
+                      </div>
+                      <small className="leave-timeline-dates">
+                        <CalendarDays size={12} />
+                        {formatDate(leave.startDate)}
+                        {leave.endDate && leave.endDate !== leave.startDate
+                          ? ` – ${formatDate(leave.endDate)}`
+                          : ""}
+                      </small>
+                    </div>
+                    <StatusPill status={leave.status} />
+                  </div>
+                );
+              })}
             </div>
           ) : (
-            <EmptyState
-              title="Nothing on the calendar"
-              detail="Leave requests and their approval status will show here."
-            />
+            <div className="leave-empty-spotlight">
+              <div className="leave-empty-copy">
+                <span className="leave-empty-badge">
+                  <CalendarDays size={16} />
+                </span>
+                <div>
+                  <strong>No leave requests queued</strong>
+                  <p>
+                    Plan upcoming time off or review company holidays. Paid exemption and annual quota
+                    statuses update automatically once submitted.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="leave-cta-btn"
+                onClick={() => onNavigate("leave")}
+              >
+                Request leave <ArrowUpRight size={14} />
+              </button>
+            </div>
           )}
         </section>
       </div>
